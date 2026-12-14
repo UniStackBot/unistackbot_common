@@ -1,0 +1,7 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(unistackbot_contract 5 CONFIG HINTS "${PACKAGE_PREFIX_DIR}")
+if(NOT TARGET unistackbot_algorithm::contract)
+  add_library(unistackbot_algorithm::contract ALIAS unistackbot_contract::unistackbot_contract)
+endif()
+check_required_components(unistackbot_algorithm_contract)
