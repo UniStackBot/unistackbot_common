@@ -33,7 +33,7 @@ jobs:
             cmake --build "build/$pkg"
             cmake --install "build/$pkg"
           done
-      - name: ABI and fast component tests
+      - name: ABI, AlgorithmBase dlopen and fast component tests
         run: |
           ctest --test-dir build/unistackbot_contract --no-tests=error --output-on-failure
           for test in rt_stats/test_rt_stats rt_filter/test_rt_filter sp_latest/test_spsc_exchange; do

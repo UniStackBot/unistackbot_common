@@ -79,6 +79,36 @@ target_link_libraries(my_algorithm PUBLIC
 
 ---
 
+## 进程内控制算法
+
+[AlgorithmBase](unistackbot_contract/include/unistackbot_contract/algorithm_base.hpp) 实现 ABI v5 生命周期，配置时绑定观测并分配缓冲。以下位置跟随器只演示 mock 接入，不包含产品限位。
+
+```cpp
+#include <unistackbot_contract/algorithm_base.hpp>
+using namespace unistackbot_algorithm;
+
+class Follow : public AlgorithmBase {
+  bool onInit(const InitContext &ctx, std::string &) override {
+    capabilities.supports[unsigned(CommandType::kBodyTwist)] = false;
+    capabilities.supports[unsigned(CommandType::kDirectReference)] = false;
+    for (auto mask : ctx.channel_masks)
+      if (mask != kChannelMaskPosition) return false;
+    return true;
+  }
+
+  void onStep(const StateView &s, const TargetView &target, CommandWriter &out) override {
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      const double delta = .1 * s.dtS();
+      const double error = target.jointTarget(i) - s.pos(i);
+      out.setPosition(i, s.pos(i) + std::clamp(error, -delta, delta));
+    }
+  }
+};
+UNISTACKBOT_EXPORT_ALGORITHM(Follow, "follow")
+```
+
+编译共享库时链接 `unistackbot_contract::unistackbot_contract`。[导出宏](unistackbot_contract/include/unistackbot_contract/plugin_export.hpp) 暴露 C 符号 `unistackbot_list_algorithm_plugins`。工厂和析构均在插件内运行。若同库导出多个算法，将多个 `UNISTACKBOT_ALGORITHM_ENTRY(Type, "name")` 传给 `UNISTACKBOT_EXPORT_ALGORITHMS`。配置和状态视图仅在回调期间有效。示例见[完整接入指南](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/writing_control_algorithm_plugin.md)。
+
 ## 三、构建与自测
 
 ### 1. 零 ROS 纯 CMake 独立构建与测试（无需安装 ROS 2）
