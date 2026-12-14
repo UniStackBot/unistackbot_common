@@ -83,7 +83,9 @@ target_link_libraries(my_algorithm PUBLIC
 
 ### 1. 零 ROS 纯 CMake 独立构建与测试（无需安装 ROS 2）
 
-前置系统依赖：C++17 编译器（GCC/Clang）、CMake ≥ 3.16、`libeigen3-dev`。在仓库根目录执行：
+仓内 package.xml 使用统一发行版本 0.1.0。控制契约单独按 ABI 主版本导出，CMake 消费方继续使用 `find_package(unistackbot_contract 5 CONFIG REQUIRED)`。
+
+前置系统依赖：C++17 编译器（GCC/Clang）、CMake ≥ 3.18、`libeigen3-dev`。在仓库根目录执行：
 
 ```bash
 out=$(mktemp -d)

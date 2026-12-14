@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>unistackbot_contract</name>
-  <version>5.0.0</version>
+  <version>0.1.0</version>
   <description>Header-only control ABI and redundancy types.</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>cmake</buildtool_depend>
   <export>

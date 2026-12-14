@@ -3,8 +3,8 @@
   <name>unistackbot_common</name>
   <version>0.1.0</version>
   <description>Portable real-time utilities and vendored Ruckig.</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: Declaration of license</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
   <buildtool_depend>cmake</buildtool_depend>
   <export>
     <build_type>cmake</build_type>
