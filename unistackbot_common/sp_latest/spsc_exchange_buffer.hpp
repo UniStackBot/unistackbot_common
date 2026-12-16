@@ -65,7 +65,7 @@ public:
 	{
 		if (data == nullptr || n != n_)
 		{
-			return;   // 尺寸契约 (调用方 bug; DynamicSpLatest 同形)
+			return;   // 尺寸契约 (调用方 bug)
 		}
 		int s = writer_free_;
 		if (state_[s].load(std::memory_order_acquire) != kOwnerWriter)

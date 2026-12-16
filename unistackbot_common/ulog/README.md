@@ -60,9 +60,9 @@ unistackbot_common::ulog_shutdown();
 ```bash
 cd unistackbot_common/ulog
 g++ -std=c++17 -O2 -pthread -Wall -Wextra -Wconversion -I.. test_ulog.cpp -o test_ulog && ./test_ulog
-# TSAN (白名单仅一条已知误报, 出现其他报告视为失败):
+# 使用支持当前 glibc 条件变量的 TSan 运行库，无需抑制文件
 g++ -std=c++17 -O1 -g -pthread -fsanitize=thread -I.. test_ulog.cpp -o test_tsan && \
-  TSAN_OPTIONS="suppressions=tsan_suppressions.txt" setarch $(uname -m) -R ./test_tsan
+  setarch $(uname -m) -R ./test_tsan
 ```
 
 实测: 48 项断言全过 (功能/级别/轮转/风暴/过载/引用计数/RAW+flush/轮转故障路径); emit 零 malloc, WCET max ~µs;

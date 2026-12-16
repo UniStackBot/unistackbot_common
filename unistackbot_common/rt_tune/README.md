@@ -29,7 +29,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic bench_rt_tune.cpp -o /tmp/bench_rt_t
 /tmp/bench_rt_tune <period_us> <duration_s> [prio=80]   # 如 1000 120
 ```
 
-参考数据 (2026-09-20, **RT-clean 版**, lowlatency 内核 + isolcpus 全套 + 禁深睡 + performance, 无负载, 120s/档; 详见 `test/results/rt_baseline_isolcpus.md` E 节):
+参考数据 (2026-09-20, **RT-clean 版**, lowlatency 内核 + isolcpus 全套 + 禁深睡 + performance, 无负载, 120s/档):
 
 | 档位 | cpu1 p99/max | cpu2 p99/max | >50µs 拍数 |
 |---|---|---|---|

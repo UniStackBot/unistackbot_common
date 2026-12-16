@@ -176,7 +176,7 @@ int main()
 		for (auto & v : p.tag) { v = 1; }
 		ch.publish(&p, 1);
 		check(ch.seq() == 1, "发布后 seq=1 (复位前基线)");
-		ch.init(1, Payload{});   // 重配 (契约: 仅在读写停止后——同 DynamicSpLatest)
+		ch.init(1, Payload{});   // 重配 (契约: 仅在读写停止后)
 		std::uint64_t seq = 99;
 		Payload r;
 		check(!ch.read(&r, 1, seq) && ch.seq() == 0,

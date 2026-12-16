@@ -2,7 +2,7 @@
  * test_otg_stream_dyn —— OtgStreamDyn (运行期 DOF) 测试 (2026-10-21, L4+L5)。
  *
  * 覆盖: 基本流 / 尺寸契约 (n=0 拒, vector 尺寸不符拒) / 限值与输入校验 / Hold 契约
- * (消毒失败不覆写调用方 out) / 多 DOF (7=stationlite 臂, 24=r1_pro 整机) /
+ * (消毒失败不覆写调用方 out) / 多 DOF (7=单臂, 24=r1_pro 整机) /
  * 与静态 OtgStream<7> 数值一致性 (同输入差 < 1e-9 —— 运行期与静态同一算法)。
  *
  * 编译运行:
@@ -38,7 +38,7 @@ void check(bool ok, const char *what)
 
 int main()
 {
-	// ---- ① 基本流 (7 DOF, stationlite 臂形态) ----
+	// ---- ① 基本流 (7 DOF, 单臂形态) ----
 	{
 		OtgStreamDyn ch;
 		OtgStreamDyn::Limits lim;

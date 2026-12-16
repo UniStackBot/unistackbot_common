@@ -1,5 +1,9 @@
 # unistackbot_common
 
+[UniStackBot](https://github.com/UniStackBot/UniStackBot) 以机器人模型和统一控制契约为基础，以纯 C++ 实时控制为核心。本仓负责实时基础组件与算法契约。详见 [v0.0.1 变更记录](CHANGELOG.md)。
+
+`unistackbot_common::ruckig` 仅为按需可选的轨迹整形库。`UnifiedController` 和 `AlgorithmRuntime` 均不要求经过 Ruckig。
+
 **UniStackBot 生态的零 ROS 基础底座仓库**：提供硬实时 C++17 通用基础组件与跨仓库冻结的 **ABI v5 控制算法契约（`ControlAlgorithm`）**。
 
 本仓库 **100% 零 ROS 依赖**，支持在任意 Linux C++17 环境（桌面开发机、ARM64 工控板、纯离线仿真或独立嵌入式控制程序）下通过纯 CMake 独立编译安装，也可直接放入 ROS 2 `colcon` 工作区被所有上层仓库统一消费。
@@ -181,7 +185,7 @@ unistackbot_common/
 | 仓库 | 定位 |
 |---|---|
 | [unistackbot_common](https://github.com/UniStackBot/unistackbot_common)（本仓） | 零 ROS 实时基础组件与 ABI v5 控制算法契约 |
-| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息、服务与动作定义 |
+| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息与服务定义 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 零 ROS 硬件总线、电机协议与安全状态机 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 开源多形态机器人 URDF / MuJoCo 模型资产 |
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 控制框架主仓（UnifiedController、仿真、统一启动与全栈验收） |
