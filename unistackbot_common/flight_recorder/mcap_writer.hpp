@@ -38,6 +38,12 @@ struct FrameHeader
 {
 	std::uint64_t seq, stamp_ns, period_ns, exec_ns;
 	std::uint8_t controller_state, stop_phase_state, flags;
+	std::uint64_t used_snapshot_id = 0;
+	std::uint64_t ref_seq = 0;
+	std::uint64_t obs_stamp_ns = 0;
+	std::uint64_t step_start_ns = 0;
+	std::uint64_t step_end_ns = 0;
+	std::uint64_t cm_write_ns = 0;
 };
 
 struct RingStorage
@@ -95,6 +101,12 @@ inline std::string payload(const RingStorage & ring, std::size_t i, const Flight
 	const auto & h = ring.headers[i];
 	std::string out = "{\"seq\":" + std::to_string(h.seq) + ",\"t_ns\":" + std::to_string(h.stamp_ns)
 		+ ",\"period_ns\":" + std::to_string(h.period_ns) + ",\"exec_ns\":" + std::to_string(h.exec_ns)
+		+ ",\"used_snapshot_id\":" + std::to_string(h.used_snapshot_id)
+		+ ",\"ref_seq\":" + std::to_string(h.ref_seq)
+		+ ",\"t1_obs_ns\":" + std::to_string(h.obs_stamp_ns)
+		+ ",\"t2_step_start_ns\":" + std::to_string(h.step_start_ns)
+		+ ",\"t3_step_end_ns\":" + std::to_string(h.step_end_ns)
+		+ ",\"t3_cm_ns\":" + std::to_string(h.cm_write_ns)
 		+ ",\"controller_state\":" + std::to_string(h.controller_state)
 		+ ",\"stop_phase_state\":" + std::to_string(h.stop_phase_state);
 	unsigned mask = 1;
@@ -176,6 +188,12 @@ public:
 		record(1, Bytes{}.str("unistackbot_flight").str("unistackbot_common/flight_recorder"));
 		const char * json_schema = R"({"type":"object","properties":{
 "seq":{"type":"integer"},"t_ns":{"type":"integer"},"period_ns":{"type":"integer"},"exec_ns":{"type":"integer"},
+"used_snapshot_id":{"type":"integer"},
+"ref_seq":{"type":"integer"},
+"t1_obs_ns":{"type":"integer"},
+"t2_step_start_ns":{"type":"integer"},
+"t3_step_end_ns":{"type":"integer"},
+"t3_cm_ns":{"type":"integer"},
 "controller_state":{"type":"integer"},"stop_phase_state":{"type":"integer"},
 "anchored":{"type":"boolean"},"estop_active":{"type":"boolean"},"estop_latched":{"type":"boolean"},
 "protection_latched":{"type":"boolean"},"obs":{"type":"array","items":{"type":["number","null"]}},

@@ -55,6 +55,11 @@ void verify(const DumpResult & result, std::uint64_t first)
 			if (!first) first = read(body + 2, 4);
 			assert(read(body + 2, 4) == first + count);
 			assert(read(body + 6, 8) == (first + count) * 1000000);
+			const auto json = s.substr(body + 22, length - 22);
+			auto id = first + count;
+			for (const auto key : {"used_snapshot_id", "ref_seq", "t1_obs_ns",
+				"t2_step_start_ns", "t3_step_end_ns", "t3_cm_ns"})
+				assert(json.find(std::string("\"") + key + "\":" + std::to_string(id++) + ",") != std::string::npos);
 			++count;
 		} else if (op == 15) {
 			assert(length == 4 && crc(s, 0, off) == read(body, 4));
@@ -80,7 +85,7 @@ void sample(FlightRecorder & recorder, std::uint64_t seq)
 	obs[1] = std::numeric_limits<double>::quiet_NaN();
 	cmd[0] = -obs[0];
 	valid[0] = 1;
-	recorder.record({0, seq * 1000000, 1000000, 123, 1, 0, 1}, obs, valid, cmd);
+	recorder.record({0, seq * 1000000, 1000000, 123, 1, 0, 1, seq, seq+1, seq+2, seq+3, seq+4, seq+5}, obs, valid, cmd);
 }
 
 void benchmark(FlightRecorderConfig cfg)

@@ -17,6 +17,7 @@
 // 最后值不丢); read=false 时不触碰 dst; 重新 init 仅在读写停止后。
 // SPSC 显式声明; init 后零分配零锁, 读者重试有界。
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include "spsc_slot_exchange.hpp"
 #include <cstdint>
@@ -46,6 +47,7 @@ public:
 		{
 			slots_[s].payload.assign(n, initial);
 			slots_[s].frame_seq = 0;
+			slots_[s].publish_ns = 0;
 			state_[s].store(kOwnerWriter, std::memory_order_relaxed);
 		}
 		published_.store(-1, std::memory_order_relaxed);
@@ -90,6 +92,8 @@ public:
 		Slot & slot = slots_[s];
 		const std::uint64_t fseq = ++frame_counter_;
 		std::memcpy(slot.payload.data(), data, n * sizeof(T));
+		slot.publish_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
 		slot.frame_seq = fseq;                                          // 帧身份同槽绑定
 		state_[s].store(kOwnerPublished, std::memory_order_release);    // 发布
 		seq_atomic_.store(fseq, std::memory_order_release);   // 独立原子: 先发布计数再换索引
@@ -108,6 +112,12 @@ public:
 
 	// 读者 (唯一)。
 	[[nodiscard]] bool read(T * dst, std::size_t cap, std::uint64_t & seq_out) const
+	{
+		return read(dst, cap, seq_out, nullptr);
+	}
+
+	[[nodiscard]] bool read(T * dst, std::size_t cap, std::uint64_t & seq_out,
+		std::uint64_t * publish_ns_out) const
 	{
 		if (dst == nullptr || cap < n_)
 		{
@@ -133,6 +143,7 @@ public:
 				// 当前发布仍是我持有的帧: 重复读取——重拷持有槽 (帧序不变)
 				std::memcpy(dst, slots_[p].payload.data(), n_ * sizeof(T));
 				seq_out = reader_held_seq_;
+				if (publish_ns_out) *publish_ns_out = slots_[p].publish_ns;
 				return true;
 			}
 			// 有更新帧: 先退役旧持有 (≤1 Held 不变量), 再取新
@@ -152,6 +163,7 @@ public:
 			reader_held_seq_ = slots_[p].frame_seq;                        // 元数据同槽
 			reader_held_ = p;                                              // 保持持有
 			seq_out = reader_held_seq_;
+			if (publish_ns_out) *publish_ns_out = slots_[p].publish_ns;
 			return true;
 		}
 		return false;   // 有界重试后未取得 (调用方保持旧值)
@@ -193,6 +205,7 @@ private:
 	{
 		std::vector<T> payload;
 		std::uint64_t frame_seq = 0;
+		std::uint64_t publish_ns = 0;
 	};
 	static constexpr int kReadRetries = 64;
 

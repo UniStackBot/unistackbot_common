@@ -101,8 +101,10 @@ int main()
 		ch.publish(&p, 1);
 		std::uint64_t s1 = 0, s2 = 0;
 		Payload r1, r2;
-		(void)ch.read(&r1, 1, s1);
-		const bool second = ch.read(&r2, 1, s2);
+		std::uint64_t t1 = 0, t2 = 0;
+		check(ch.read(&r1, 1, s1, &t1) && t1, "monotonic publication timestamp");
+		const bool second = ch.read(&r2, 1, s2, &t2);
+		check(t1 == t2, "held frame preserves publication timestamp");
 		check(second && s2 == s1, "无新发布重复读取: 帧序不变");
 		std::uint64_t published = 0;
 		for (int k = 0; k < 10000; ++k)   // 密集发布 (读者持槽交替) —— 恒成功
@@ -149,13 +151,16 @@ int main()
 		});
 		bool closed = true;
 		std::uint64_t last = 0, seq = 0;
+		std::uint64_t stamp = 0, previous = 0;
 		long ok_reads = 0;
 		Payload staging;
 		for (int i = 0; i < 400000; ++i)
 		{
-			if (ch.read(&staging, 1, seq))
+			if (ch.read(&staging, 1, seq, &stamp))
 			{
 				++ok_reads;
+				if (!stamp || stamp < previous || (seq == last && stamp != previous)) closed = false;
+				previous = stamp;
 				if (seq < last) { closed = false; }
 				last = seq;
 				if (staging.tag[0] != seq || staging.tag[7] != seq) { closed = false; break; }
