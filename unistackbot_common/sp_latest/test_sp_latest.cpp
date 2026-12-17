@@ -421,10 +421,12 @@ void readlast_stress_fat()
 
 	std::thread reader([&]()
 	{
+		uint64_t previous = 0;
 		while (!writer_done.load(std::memory_order_acquire))
 		{
 			FatPayload out;
 			uint64_t s = 0;
+			const auto hint = buf.seq();
 			const auto kind = buf.readLastFrame(out, s);
 			if (kind == SpLatest<FatPayload>::FrameKind::kNone)
 			{
@@ -433,6 +435,8 @@ void readlast_stress_fat()
 			}
 			reads.fetch_add(1, std::memory_order_relaxed);
 			bool ok = (s == 2 * out.stamp + 2);
+			if (s < previous || s < hint) ok = false;
+			previous = s;
 			for (uint64_t v : out.blob)
 			{
 				if (v != out.stamp)
@@ -459,6 +463,7 @@ void readlast_stress_fat()
 		&& out.stamp == kFatStressOps;
 	check(final_ok, "fat-stress: final frame reachable after writer stops");
 	check(dirty.load() == 0, "fat-stress: zero dirty @4KB full-speed writer (必撞场景)");
+	check(nones.load() == 0 && buf.tears() == 0, "fat-stress: no misses or tears after init");
 	std::printf("INFO: fat-stress reads=%llu none=%llu tears=%u (写 %llu 拍全速, 载荷 %zuB)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears(),
 		static_cast<unsigned long long>(kFatStressOps), sizeof(FatPayload));
 }
