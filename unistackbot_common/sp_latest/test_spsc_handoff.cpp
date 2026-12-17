@@ -1,6 +1,6 @@
 // D1-R3 (Q6): 正式组件交接窗口测试——read() 内部门闩触发 codex 反例调度
-// 确定性调度: gate=false → 读者线程进入 read (load published 后停在门闩) →
-// 主线程连续发布 2/3/4 (写者趁隙复用槽) → gate=true 放行读者 CAS。
+// 确定性调度: gate=false → 读者线程进入 read (load middle 后停在门闩) →
+// 主线程连续发布 2/3/4 (写者趁隙复用槽) → gate=true 放行读者 exchange。
 // 断言: 返回载荷与帧序同槽自洽; 无 codex payload=旧/seq=错配; 协议不变量。
 #include <atomic>
 #include <cstdio>
@@ -22,7 +22,7 @@ struct Payload
 
 int main()
 {
-	printf("[正式组件交接窗口·确定性门闩] 读者停在 load→CAS 之间, 写者 3 轮发布\n");
+	printf("[正式组件交接窗口·确定性门闩] 读者停在 load→exchange 之间, 写者 3 轮发布\n");
 	{
 		unistackbot_common::SpscExchangeBuffer<Payload> ch;
 		ch.init(1, Payload{});
@@ -58,11 +58,10 @@ int main()
 		printf("    (read=%d payload=%llu returned_seq=%llu actual=%llu)\n",
 			(int)ok, (unsigned long long)out.tag[0],
 			(unsigned long long)seq_out, (unsigned long long)actual_before_release);
-		// codex 反例断言: 返回载荷与**同槽帧序**自洽 (无论 CAS 命中新帧还是重试取最新,
-		// payload==seq 恒成立; 旧排除集方案此调度下 payload=1/seq=1 但槽内容已是 frame4)
+		// 交接取走最新槽，返回的载荷与帧序必须来自同一帧。
 		check(ok && seq_out >= 1 && out.tag[0] == seq_out && out.tag[7] == seq_out,
 			"正式组件: 载荷与帧序同槽自洽 (无 payload/seq 错配)");
-		check(seq_out == 4, "窗口后 CAS 取得最新完整帧 (seq=4)");
+		check(seq_out == 4, "窗口后 exchange 取得最新完整帧 (seq=4)");
 		check(!ch.protocolViolated(), "协议不变量未破坏");
 	}
 

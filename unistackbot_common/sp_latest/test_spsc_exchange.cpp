@@ -21,8 +21,7 @@ struct Payload
 	std::uint64_t tag[8];
 };
 
-// 受控暂停读者: 需要在 read 内部暂停——用可控变体: 手工执行 read 的步骤 (探针式)
-// 复刻 codex probe 的调度: 取得 published → 暂停 → 写者 3 轮 → CAS 恢复
+// 发布首帧后暂停读者，待写者连续发布 3 轮后再进入 read()。
 static int codex_counterexample()
 {
 	using Buf = unistackbot_common::SpscExchangeBuffer<Payload>;
@@ -64,8 +63,11 @@ static int codex_counterexample()
 	return self_consistent ? 0 : 1;
 }
 
+#include "test/spsc_monotonic.inc"
+
 int main()
 {
+	check(monotonic_handoff(), "handoff, repeated reads and 500000 concurrent frames preserve seq and publish_ns");
 	std::printf("[1] codex 反例复刻: 声明前暂停 + 写者 3 轮发布\n");
 	{
 		check(codex_counterexample() == 0,
