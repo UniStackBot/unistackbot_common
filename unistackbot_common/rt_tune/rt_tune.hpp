@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
+#include <vector>
 
 namespace unistackbot_common
 {
@@ -107,6 +108,112 @@ enum Errors : int
 	return ::mlockall(MCL_CURRENT | MCL_FUTURE) == 0 ? 0 : errno;
 }
 
+inline void report(const char * name, long tid)
+{
+	// ---- 应用结果回显 (一次性, 验证面: top -H / taskset -pc) ----
+	int policy = sched_getscheduler(0);
+	sched_param cur{};
+	sched_getparam(0, &cur);
+	cpu_set_t got{};
+	pthread_getaffinity_np(pthread_self(), sizeof(got), &got);
+	char cores[256]{};
+	std::size_t used = 0;
+	for (int c = 0; c < CPU_SETSIZE; ++c)
+	{
+		if (CPU_ISSET(c, &got))
+		{
+			const auto remaining = sizeof(cores) - used;
+			const int n = std::snprintf(cores + used, remaining, "%s%d", used ? "," : "", c);
+			if (n < 0 || static_cast<std::size_t>(n) >= remaining) {
+				cores[used] = '\0';
+				break;
+			}
+			used += static_cast<std::size_t>(n);
+		}
+	}
+	std::fprintf(stderr, "rt_tune[%s]: tid=%ld policy=%s prio=%d cores=[%s]\n", name ? name : "?", tid, (policy == SCHED_FIFO) ? "FIFO" : (policy == SCHED_RR ? "RR" : "OTHER"),
+		cur.sched_priority, cores);
+}
+
+enum class SchedPolicy : std::uint8_t { kOther, kFifo, kRr };
+
+struct ThreadSpec
+{
+	SchedPolicy policy = SchedPolicy::kOther;
+	int priority = 0;
+	int nice_val = 0;
+	int cpu = -1;
+	std::vector<int> cpus;
+	std::vector<int> excluded_cpus;
+	const char * name = nullptr;
+};
+
+// Thread entry only. Drop inherited RT priority before attempting any binding.
+inline int apply(const ThreadSpec & spec)
+{
+	const auto self = pthread_self();
+	const auto tid = ::syscall(SYS_gettid);
+	const char * name = spec.name ? spec.name : "?";
+	int rc = kOk;
+	auto normal = [&] {
+		sched_param param{};
+		const int err = pthread_setschedparam(self, SCHED_OTHER, &param);
+		if (err) {
+			rc |= kFifoFailed;
+			std::fprintf(stderr, "rt_tune[%s] cannot set SCHED_OTHER (%s)\n", name, std::strerror(err));
+		}
+	};
+	normal();
+	if (spec.name) ::prctl(PR_SET_NAME, name, 0, 0, 0); // kernel truncates to 15 bytes
+	cpu_set_t mask{};
+	if (spec.cpu < -1 || spec.cpu >= CPU_SETSIZE || (spec.cpu >= 0 && !spec.cpus.empty())) {
+		rc |= kAffinityFailed;
+	} else if (spec.cpu >= 0) {
+		CPU_SET(spec.cpu, &mask);
+	} else if (!spec.cpus.empty()) {
+		for (int cpu : spec.cpus) {
+			if (cpu < 0 || cpu >= CPU_SETSIZE) rc |= kAffinityFailed;
+			else CPU_SET(cpu, &mask);
+		}
+	} else if (!spec.excluded_cpus.empty() && pthread_getaffinity_np(self, sizeof(mask), &mask)) {
+		rc |= kAffinityFailed;
+	}
+	for (int cpu : spec.excluded_cpus) {
+		if (cpu < 0 || cpu >= CPU_SETSIZE) rc |= kAffinityFailed;
+		else CPU_CLR(cpu, &mask);
+	}
+	if (spec.cpu >= 0 || !spec.cpus.empty() || !spec.excluded_cpus.empty()) {
+		if (!CPU_COUNT(&mask) || rc || pthread_setaffinity_np(self, sizeof(mask), &mask))
+			rc |= kAffinityFailed;
+	}
+	if (rc & kAffinityFailed)
+		std::fprintf(stderr, "rt_tune[%s] affinity unavailable or reserved (cpu=%d), using SCHED_OTHER. "
+			"Avoid single-core taskset for processes with background threads.\n", name, spec.cpu);
+
+	if (spec.policy == SchedPolicy::kOther) {
+		if (spec.priority) rc |= kFifoFailed;
+		if (spec.nice_val && (spec.nice_val < -20 || spec.nice_val > 19 ||
+			::setpriority(PRIO_PROCESS, static_cast<id_t>(tid), spec.nice_val))) {
+			rc |= kNiceFailed;
+			std::fprintf(stderr, "rt_tune[%s] cannot set nice=%d\n", name, spec.nice_val);
+		}
+	} else if (!rc) {
+		sched_param param{};
+		param.sched_priority = spec.priority;
+		const int policy = spec.policy == SchedPolicy::kFifo ? SCHED_FIFO : SCHED_RR;
+		const bool valid = (spec.policy == SchedPolicy::kFifo || spec.policy == SchedPolicy::kRr) &&
+			!spec.nice_val && spec.priority >= 1 && spec.priority <= 99;
+		if (!valid || ::sched_setscheduler(0, policy, &param)) {
+			rc |= kFifoFailed;
+			std::fprintf(stderr, "rt_tune[%s] RT priority %d failed (%s), reverting to SCHED_OTHER\n",
+				name, spec.priority, std::strerror(valid ? errno : EINVAL));
+			normal();
+		}
+	}
+	report(name, tid);
+	return rc;
+}
+
 inline int apply(int cpu, int fifo_prio, int nice_val, const char * name)
 {
 	int rc = rt_tune::kOk;
@@ -162,29 +269,7 @@ inline int apply(int cpu, int fifo_prio, int nice_val, const char * name)
 		}
 	}
 
-	// ---- 应用结果回显 (一次性, 验证面: top -H / taskset -pc) ----
-	int policy = sched_getscheduler(0);
-	sched_param cur{};
-	sched_getparam(0, &cur);
-	cpu_set_t got{};
-	pthread_getaffinity_np(pthread_self(), sizeof(got), &got);
-	char cores[256]{};
-	std::size_t used = 0;
-	for (int c = 0; c < CPU_SETSIZE; ++c)
-	{
-		if (CPU_ISSET(c, &got))
-		{
-			const auto remaining = sizeof(cores) - used;
-			const int n = std::snprintf(cores + used, remaining, "%s%d", used ? "," : "", c);
-			if (n < 0 || static_cast<std::size_t>(n) >= remaining) {
-				cores[used] = '\0';
-				break;
-			}
-			used += static_cast<std::size_t>(n);
-		}
-	}
-	std::fprintf(stderr, "rt_tune[%s]: tid=%ld policy=%s prio=%d cores=[%s]\n", name ? name : "?", tid, (policy == SCHED_FIFO) ? "FIFO" : (policy == SCHED_RR ? "RR" : "OTHER"),
-		cur.sched_priority, cores);
+	report(name, tid);
 	return rc;
 }
 

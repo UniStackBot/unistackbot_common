@@ -92,7 +92,31 @@ void benchmark(FlightRecorderConfig cfg)
 {
 	FlightRecorder recorder;
 	cfg.capacity = 10000;
+	cpu_set_t allowed{};
+	assert(!sched_getaffinity(0, sizeof(allowed), &allowed));
+	int excluded = -1;
+	if (CPU_COUNT(&allowed) > 1) {
+		excluded = 0;
+		while (!CPU_ISSET(excluded, &allowed)) ++excluded;
+	}
+	if (excluded >= 0) cfg.thread_spec.excluded_cpus = {excluded};
+	cfg.thread_spec.name = "dump_test";
 	assert(recorder.configure(cfg));
+	bool isolated = false;
+	const auto until = Clock::now() + std::chrono::seconds(2);
+	while (!isolated && Clock::now() < until) {
+		for (auto & entry : std::filesystem::directory_iterator("/proc/self/task")) {
+			std::string name;
+			std::ifstream(entry.path() / "comm") >> name;
+			if (name != "dump_test") continue;
+			const int tid = std::stoi(entry.path().filename());
+			cpu_set_t mask{};
+			assert(!sched_getaffinity(tid, sizeof(mask), &mask));
+			isolated = sched_getscheduler(tid) == SCHED_OTHER &&
+				(excluded < 0 || !CPU_ISSET(excluded, &mask));
+		}
+	}
+	assert(isolated);
 	std::array<std::int64_t, 10000> times{};
 	std::uint64_t id{};
 	auto next = Clock::now();

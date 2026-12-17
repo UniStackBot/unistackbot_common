@@ -30,6 +30,7 @@ class FlightRecorder
 	std::atomic<Phase> phase_{Phase::idle};
 	std::atomic<std::uint64_t> dropped_{0};
 	FlightRecorderConfig cfg_;
+	char thread_name_[16]{};
 	RingStorage rings_[2];
 	unsigned active_ = 0, frozen_ = 0;
 	std::uint64_t written_ = 0, trigger_ = 0, id_ = 0;
@@ -86,10 +87,7 @@ class FlightRecorder
 
 	void run()
 	{
-		// A newly created thread may inherit FIFO from the controller manager.
-		sched_param normal{};
-		::pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal);
-		rt_tune::apply(-1, 0, 10, "flight_dump");
+		rt_tune::apply(cfg_.thread_spec);
 		for (;;) {
 			const bool stop = stopping_.load(std::memory_order_acquire);
 			if (phase_.load(std::memory_order_acquire) == Phase::ready) dump();
@@ -110,6 +108,11 @@ public:
 			cfg.output_dir = std::filesystem::absolute(cfg.output_dir).string();
 			std::filesystem::create_directories(cfg.output_dir);
 			cfg.default_post_trigger_frames = std::min(cfg.default_post_trigger_frames, cfg.capacity / 2);
+			// The caller's name storage may disappear before the dump thread starts.
+			if (cfg.thread_spec.name) {
+				std::snprintf(thread_name_, sizeof(thread_name_), "%.15s", cfg.thread_spec.name);
+				cfg.thread_spec.name = thread_name_;
+			}
 			cfg_ = std::move(cfg);
 			for (auto & ring : rings_) {
 				allocate(ring.headers, cfg_.capacity);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rt_tune/rt_tune.hpp"
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -32,6 +33,7 @@ struct FlightRecorderConfig
 	std::size_t capacity = 4096, default_post_trigger_frames = 250;
 	std::string output_dir = "/tmp/unistackbot_flight_recorder";
 	bool lock_memory = false;
+	rt_tune::ThreadSpec thread_spec{rt_tune::SchedPolicy::kOther, 0, 10, -1, {}, {}, "flight_dump"};
 };
 
 struct FrameHeader
