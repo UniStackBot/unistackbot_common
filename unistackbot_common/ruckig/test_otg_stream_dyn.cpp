@@ -10,11 +10,11 @@
  *   g++ -std=c++17 -O2 -pthread -Wall -Wextra -Wconversion test_otg_stream_dyn.cpp \
  *       src/ruckig/*.cpp -Iinclude -I.. -o /tmp/test_osd && /tmp/test_osd
  */
+#include "otg_stream.hpp"
+
 #include <cmath>
 #include <cstdio>
 #include <vector>
-
-#include "otg_stream.hpp"
 
 using unistackbot_common::OtgStreamDyn;
 
@@ -24,7 +24,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -34,7 +34,7 @@ void check(bool ok, const char *what)
 	}
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -78,12 +78,14 @@ int main()
 		lim.max_acceleration.assign(7, 10.0);
 		lim.max_jerk.assign(7, 50.0);
 		check(ch.init(7, 0.002, lim), "尺寸齐 ok");
-		std::vector<double> t3(3, 0.1), out3(7);
+		std::vector<double> t3(3, 0.1);
+		std::vector<double> out3(7);
 		ch.reset(std::vector<double>(7, 0.0));
 		check(ch.update(t3, out3) == OtgStreamDyn::UpdateResult::Hold, "target 尺寸不符 Hold");
 		std::vector<double> t8(8, 0.1);
 		check(ch.update(t8, out3) == OtgStreamDyn::UpdateResult::Hold, "target 尺寸 8 Hold");
-		std::vector<double> t7(7, 0.0), o7;
+		std::vector<double> t7(7, 0.0);
+		std::vector<double> o7;
 		check(ch.update(t7, o7) == OtgStreamDyn::UpdateResult::Ok && o7.size() == 7, "out 预分配语义 (调用方持缓冲)");
 	}
 
@@ -157,7 +159,8 @@ int main()
 		lim.max_jerk.assign(24, 50.0);
 		check(ch.init(24, 0.002, lim), "init 24 DOF");
 		ch.reset(std::vector<double>(24, 0.0));
-		std::vector<double> tgt(24, 0.2), out;
+		std::vector<double> tgt(24, 0.2);
+		std::vector<double> out;
 		int ok_count = 0;
 		for (int i = 0; i < 300; ++i)
 		{

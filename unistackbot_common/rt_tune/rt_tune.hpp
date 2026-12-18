@@ -1,21 +1,23 @@
 #ifndef UNISTACKBOT_COMMON__RT_TUNE_HPP_
 #define UNISTACKBOT_COMMON__RT_TUNE_HPP_
 
-#include <unistd.h>
+#include "ulog/ulog.hpp"
+
+#include <cerrno>
+#include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include <fcntl.h>
+#include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
-
-#include <cerrno>
-#include <cstdint>
-#include <charconv>
-#include <fcntl.h>
-#include <cstdio>
-#include <cstring>
-#include <pthread.h>
-#include <vector>
+#include <unistd.h>
 
 namespace unistackbot_common
 {
@@ -47,49 +49,79 @@ namespace detail
 inline int read_us(const char * path, std::int64_t & value) noexcept
 {
 	const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return errno;
+	if (fd < 0)
+	{
+		return errno;
+	}
 	char buf[64];
-	const auto n = ::read(fd, buf, sizeof(buf));
+	const ssize_t n = ::read(fd, buf, sizeof(buf));
 	const int rc = n < 0 ? errno : 0;
 	::close(fd);
-	if (rc) return rc;
+	if (rc)
+	{
+		return rc;
+	}
 	const auto result = std::from_chars(buf, buf + n, value);
 	const auto * end = result.ptr;
-	while (end < buf + n && (*end == '\n' || *end == ' ' || *end == '\t')) ++end;
-	return result.ec == std::errc{} && end == buf + n && n < 64 ? 0 : EINVAL;
+	while (end < buf + n && (*end == '\n' || *end == ' ' || *end == '\t'))
+	{
+		++end;
+	}
+	if (result.ec == std::errc{} && end == buf + n && n < 64)
+	{
+		return 0;
+	}
+	else
+	{
+		return EINVAL;
+	}
 }
-}  // namespace detail
+} // namespace detail
 
-[[nodiscard]] inline int read_rt_throttle(
-	std::int64_t & runtime_us, std::int64_t & period_us,
-	const char * runtime_path = kDefaultRtRuntimePath,
-	const char * period_path = kDefaultRtPeriodPath) noexcept
+[[nodiscard]] inline int
+read_rt_throttle(std::int64_t & runtime_us, std::int64_t & period_us, const char * runtime_path = kDefaultRtRuntimePath, const char * period_path = kDefaultRtPeriodPath) noexcept
 {
 	const int rc = detail::read_us(runtime_path, runtime_us);
 	return rc ? rc : detail::read_us(period_path, period_us);
 }
 
-[[nodiscard]] inline int restore_rt_throttle(
-	std::int64_t runtime_us = 950000, const char * runtime_path = kDefaultRtRuntimePath) noexcept
+[[nodiscard]] inline int restore_rt_throttle(std::int64_t runtime_us = 950000, const char * runtime_path = kDefaultRtRuntimePath) noexcept
 {
-	if (runtime_us != -1 && runtime_us <= 0) return EINVAL;
+	if (runtime_us != -1 && runtime_us <= 0)
+	{
+		return EINVAL;
+	}
 	char buf[32];
 	auto * end = std::to_chars(buf, buf + sizeof(buf) - 1, runtime_us).ptr;
 	*end++ = '\n';
 	const int fd = ::open(runtime_path, O_WRONLY | O_TRUNC | O_CLOEXEC);
-	if (fd < 0) return errno;
-	const auto n = ::write(fd, buf, end - buf);
-	const int rc = n < 0 ? errno : (n == end - buf ? 0 : EIO);
+	if (fd < 0)
+	{
+		return errno;
+	}
+	const ssize_t n = ::write(fd, buf, end - buf);
+	int rc = 0;
+	if (n < 0)
+	{
+		rc = errno;
+	}
+	else if (n != end - buf)
+	{
+		rc = EIO;
+	}
 	return ::close(fd) == 0 || rc ? rc : errno;
 }
 
 // Explicit operator action only. A runaway FIFO thread can starve the whole machine.
-[[nodiscard]] inline int disable_rt_throttle(
-	std::int64_t * prev_runtime_us = nullptr, const char * runtime_path = kDefaultRtRuntimePath) noexcept
+[[nodiscard]] inline int disable_rt_throttle(std::int64_t * prev_runtime_us = nullptr, const char * runtime_path = kDefaultRtRuntimePath) noexcept
 {
-	if (prev_runtime_us) {
+	if (prev_runtime_us)
+	{
 		const int rc = detail::read_us(runtime_path, *prev_runtime_us);
-		if (rc) return rc;
+		if (rc)
+		{
+			return rc;
+		}
 	}
 	return restore_rt_throttle(-1, runtime_path);
 }
@@ -97,9 +129,9 @@ inline int read_us(const char * path, std::int64_t & value) noexcept
 enum Errors : int
 {
 	kOk = 0,
-	kAffinityFailed = 1,    // 绑核失败 (核号越界/权限)
-	kFifoFailed = 2,        // SCHED_FIFO 失败 (EPERM 为主, 降级 SCHED_OTHER)
-	kNiceFailed = 4,        // nice 设置失败 (非特权加不高, 只能加低)
+	kAffinityFailed = 1, // 绑核失败 (核号越界/权限)
+	kFifoFailed = 2,     // SCHED_FIFO 失败 (EPERM 为主, 降级 SCHED_OTHER)
+	kNiceFailed = 4,     // nice 设置失败 (非特权加不高, 只能加低)
 };
 
 // Process-wide opt-in; call before starting realtime threads.
@@ -122,20 +154,34 @@ inline void report(const char * name, long tid)
 	{
 		if (CPU_ISSET(c, &got))
 		{
-			const auto remaining = sizeof(cores) - used;
+			const std::size_t remaining = sizeof(cores) - used;
 			const int n = std::snprintf(cores + used, remaining, "%s%d", used ? "," : "", c);
-			if (n < 0 || static_cast<std::size_t>(n) >= remaining) {
+			if (n < 0 || static_cast<std::size_t>(n) >= remaining)
+			{
 				cores[used] = '\0';
 				break;
 			}
 			used += static_cast<std::size_t>(n);
 		}
 	}
-	std::fprintf(stderr, "rt_tune[%s]: tid=%ld policy=%s prio=%d cores=[%s]\n", name ? name : "?", tid, (policy == SCHED_FIFO) ? "FIFO" : (policy == SCHED_RR ? "RR" : "OTHER"),
-		cur.sched_priority, cores);
+	const char * policy_name = "OTHER";
+	if (policy == SCHED_FIFO)
+	{
+		policy_name = "FIFO";
+	}
+	else if (policy == SCHED_RR)
+	{
+		policy_name = "RR";
+	}
+	ULOG_WARN("rt_tune[%s]: tid=%ld policy=%s prio=%d cores=[%s]", name ? name : "?", tid, policy_name, cur.sched_priority, cores);
 }
 
-enum class SchedPolicy : std::uint8_t { kOther, kFifo, kRr };
+enum class SchedPolicy : std::uint8_t
+{
+	kOther,
+	kFifo,
+	kRr
+};
 
 struct ThreadSpec
 {
@@ -151,62 +197,100 @@ struct ThreadSpec
 // Thread entry only. Drop inherited RT priority before attempting any binding.
 inline int apply(const ThreadSpec & spec)
 {
-	const auto self = pthread_self();
-	const auto tid = ::syscall(SYS_gettid);
+	const pthread_t self = pthread_self();
+	const long tid = ::syscall(SYS_gettid);
 	const char * name = spec.name ? spec.name : "?";
 	int rc = kOk;
-	auto normal = [&] {
+	auto normal = [&]
+	{
 		sched_param param{};
 		const int err = pthread_setschedparam(self, SCHED_OTHER, &param);
-		if (err) {
+		if (err)
+		{
 			rc |= kFifoFailed;
-			std::fprintf(stderr, "rt_tune[%s] cannot set SCHED_OTHER (%s)\n", name, std::strerror(err));
+			ULOG_WARN("rt_tune[%s] cannot set SCHED_OTHER (%s)", name, std::strerror(err));
 		}
 	};
 	normal();
-	if (spec.name) ::prctl(PR_SET_NAME, name, 0, 0, 0); // kernel truncates to 15 bytes
+	if (spec.name)
+	{
+		::prctl(PR_SET_NAME, name, 0, 0, 0); // kernel truncates to 15 bytes
+	}
 	cpu_set_t mask{};
-	if (spec.cpu < -1 || spec.cpu >= CPU_SETSIZE || (spec.cpu >= 0 && !spec.cpus.empty())) {
+	if (spec.cpu < -1 || spec.cpu >= CPU_SETSIZE || (spec.cpu >= 0 && !spec.cpus.empty()))
+	{
 		rc |= kAffinityFailed;
-	} else if (spec.cpu >= 0) {
+	}
+	else if (spec.cpu >= 0)
+	{
 		CPU_SET(spec.cpu, &mask);
-	} else if (!spec.cpus.empty()) {
-		for (int cpu : spec.cpus) {
-			if (cpu < 0 || cpu >= CPU_SETSIZE) rc |= kAffinityFailed;
-			else CPU_SET(cpu, &mask);
+	}
+	else if (!spec.cpus.empty())
+	{
+		for (int cpu : spec.cpus)
+		{
+			if (cpu < 0 || cpu >= CPU_SETSIZE)
+			{
+				rc |= kAffinityFailed;
+			}
+			else
+			{
+				CPU_SET(cpu, &mask);
+			}
 		}
-	} else if (!spec.excluded_cpus.empty() && pthread_getaffinity_np(self, sizeof(mask), &mask)) {
+	}
+	else if (!spec.excluded_cpus.empty() && pthread_getaffinity_np(self, sizeof(mask), &mask))
+	{
 		rc |= kAffinityFailed;
 	}
-	for (int cpu : spec.excluded_cpus) {
-		if (cpu < 0 || cpu >= CPU_SETSIZE) rc |= kAffinityFailed;
-		else CPU_CLR(cpu, &mask);
-	}
-	if (spec.cpu >= 0 || !spec.cpus.empty() || !spec.excluded_cpus.empty()) {
-		if (!CPU_COUNT(&mask) || rc || pthread_setaffinity_np(self, sizeof(mask), &mask))
+	for (int cpu : spec.excluded_cpus)
+	{
+		if (cpu < 0 || cpu >= CPU_SETSIZE)
+		{
 			rc |= kAffinityFailed;
+		}
+		else
+		{
+			CPU_CLR(cpu, &mask);
+		}
+	}
+	if (spec.cpu >= 0 || !spec.cpus.empty() || !spec.excluded_cpus.empty())
+	{
+		if (!CPU_COUNT(&mask) || rc || pthread_setaffinity_np(self, sizeof(mask), &mask))
+		{
+			rc |= kAffinityFailed;
+		}
 	}
 	if (rc & kAffinityFailed)
-		std::fprintf(stderr, "rt_tune[%s] affinity unavailable or reserved (cpu=%d), using SCHED_OTHER. "
-			"Avoid single-core taskset for processes with background threads.\n", name, spec.cpu);
+	{
+		ULOG_WARN(
+			"rt_tune[%s] affinity unavailable or reserved (cpu=%d), using SCHED_OTHER. "
+			"Avoid single-core taskset for processes with background threads.\n",
+			name, spec.cpu);
+	}
 
-	if (spec.policy == SchedPolicy::kOther) {
-		if (spec.priority) rc |= kFifoFailed;
-		if (spec.nice_val && (spec.nice_val < -20 || spec.nice_val > 19 ||
-			::setpriority(PRIO_PROCESS, static_cast<id_t>(tid), spec.nice_val))) {
-			rc |= kNiceFailed;
-			std::fprintf(stderr, "rt_tune[%s] cannot set nice=%d\n", name, spec.nice_val);
+	if (spec.policy == SchedPolicy::kOther)
+	{
+		if (spec.priority)
+		{
+			rc |= kFifoFailed;
 		}
-	} else if (!rc) {
+		if (spec.nice_val && (spec.nice_val < -20 || spec.nice_val > 19 || ::setpriority(PRIO_PROCESS, static_cast<id_t>(tid), spec.nice_val)))
+		{
+			rc |= kNiceFailed;
+			ULOG_WARN("rt_tune[%s] cannot set nice=%d", name, spec.nice_val);
+		}
+	}
+	else if (!rc)
+	{
 		sched_param param{};
 		param.sched_priority = spec.priority;
 		const int policy = spec.policy == SchedPolicy::kFifo ? SCHED_FIFO : SCHED_RR;
-		const bool valid = (spec.policy == SchedPolicy::kFifo || spec.policy == SchedPolicy::kRr) &&
-			!spec.nice_val && spec.priority >= 1 && spec.priority <= 99;
-		if (!valid || ::sched_setscheduler(0, policy, &param)) {
+		const bool valid = (spec.policy == SchedPolicy::kFifo || spec.policy == SchedPolicy::kRr) && !spec.nice_val && spec.priority >= 1 && spec.priority <= 99;
+		if (!valid || ::sched_setscheduler(0, policy, &param))
+		{
 			rc |= kFifoFailed;
-			std::fprintf(stderr, "rt_tune[%s] RT priority %d failed (%s), reverting to SCHED_OTHER\n",
-				name, spec.priority, std::strerror(valid ? errno : EINVAL));
+			ULOG_WARN("rt_tune[%s] RT priority %d failed (%s), reverting to SCHED_OTHER", name, spec.priority, std::strerror(valid ? errno : EINVAL));
 			normal();
 		}
 	}
@@ -234,7 +318,7 @@ inline int apply(int cpu, int fifo_prio, int nice_val, const char * name)
 		if (aff_rc != 0)
 		{
 			rc |= rt_tune::kAffinityFailed;
-			std::fprintf(stderr, "rt_tune[%s]: 绑核 %d 失败 (%s) — 继续未绑定\n", name ? name : "?", cpu, std::strerror(aff_rc));
+			ULOG_WARN("rt_tune[%s]: 绑核 %d 失败 (%s) — 继续未绑定", name ? name : "?", cpu, std::strerror(aff_rc));
 		}
 	}
 
@@ -247,7 +331,7 @@ inline int apply(int cpu, int fifo_prio, int nice_val, const char * name)
 		{
 			rc |= rt_tune::kFifoFailed;
 			// 降级: SCHED_OTHER + 可配 nice (开发机无 root 的常态路径)
-			std::fprintf(stderr, "rt_tune[%s]: SCHED_FIFO(%d) 失败 (%s) — 降级 SCHED_OTHER (生产需 root/cap_sys_nice)\n", name ? name : "?", fifo_prio, std::strerror(errno));
+			ULOG_WARN("rt_tune[%s]: SCHED_FIFO(%d) 失败 (%s) — 降级 SCHED_OTHER (生产需 root/cap_sys_nice)", name ? name : "?", fifo_prio, std::strerror(errno));
 			if (nice_val != 0)
 			{
 				if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), nice_val) != 0)
@@ -273,6 +357,6 @@ inline int apply(int cpu, int fifo_prio, int nice_val, const char * name)
 	return rc;
 }
 
-}  // namespace rt_tune
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__RT_TUNE_HPP_
+} // namespace rt_tune
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__RT_TUNE_HPP_

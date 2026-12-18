@@ -10,8 +10,7 @@ namespace unistackbot_common
 
 // 单写单读的三槽值通道。写者与读者只访问各自独占的槽，
 // 通过 middle_ 一次性交接索引和未读标志。慢读者允许跳过中间帧。
-template <typename T>
-class SpLatest
+template <typename T> class SpLatest
 {
 	static_assert(std::is_trivially_copyable_v<T>, "SpLatest requires a trivially copyable POD type");
 
@@ -34,14 +33,25 @@ public:
 	// 帧类别 —— 通用的"init 占位 vs 真实反馈"判断, 调用方不碰 seq 魔法数。
 	enum class FrameKind : int32_t
 	{
-		kNone = 0,   // 尚无帧，输出保持原值
-		kInit = 1,   // init 占位帧 (装配期初值, 非实际反馈 — 真机调用方应忽略)
-		kLive = 2,   // 真实发布帧
+		kNone = 0, // 尚无帧，输出保持原值
+		kInit = 1, // init 占位帧 (装配期初值, 非实际反馈 — 真机调用方应忽略)
+		kLive = 2, // 真实发布帧
 	};
 
 	// 兼容原调用方。三槽交接不再需要重试或自旋。
 	static constexpr int32_t kReadRetries = 3;
-	static constexpr int32_t kRetryPauseN = (sizeof(T) > 4096u) ? 128 : (sizeof(T) > 1024u) ? 64 : 16;
+	static constexpr int32_t kRetryPauseN = []()
+	{
+		if (sizeof(T) > 4096u)
+		{
+			return 128;
+		}
+		if (sizeof(T) > 1024u)
+		{
+			return 64;
+		}
+		return 16;
+	}();
 
 	// seq → 帧类别。输入契约: 须为 read/readLastFrame 返回的 seq_out (恒为偶数——
 	// read 只在稳定偶数时成功); 奇数输入未定义 (正常运行不可达)
@@ -72,7 +82,10 @@ public:
 	void publish(const T & data)
 	{
 		frame_counter_ += 2;
-		if (frame_counter_ == 0) frame_counter_ = kInitFrameSeq;
+		if (frame_counter_ == 0)
+		{
+			frame_counter_ = kInitFrameSeq;
+		}
 		const seq_t fseq = frame_counter_;
 		auto & slot = slots_[back_];
 		slot.payload = data;
@@ -107,8 +120,14 @@ public:
 	}
 
 	// 仅供轮询，实际读到的帧序与载荷取自同一槽。
-	[[nodiscard]] uint64_t seq() const { return seq_atomic_.load(std::memory_order_acquire); }
-	[[nodiscard]] uint32_t tears() const { return 0; }
+	[[nodiscard]] uint64_t seq() const
+	{
+		return seq_atomic_.load(std::memory_order_acquire);
+	}
+	[[nodiscard]] uint32_t tears() const
+	{
+		return 0;
+	}
 
 private:
 	static_assert(std::atomic<unsigned>::is_always_lock_free);
@@ -126,5 +145,5 @@ private:
 	alignas(64) mutable std::atomic<unsigned> middle_{2};
 	alignas(64) std::atomic<seq_t> seq_atomic_{0};
 };
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__SP_LATEST_HPP_
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__SP_LATEST_HPP_

@@ -24,7 +24,7 @@ void check(bool ok, const char * name)
 	}
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {

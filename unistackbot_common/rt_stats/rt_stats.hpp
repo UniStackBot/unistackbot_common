@@ -10,12 +10,21 @@ namespace unistackbot_common
 class RtStats
 {
 public:
-	struct Summary {
-		std::uint64_t count{}, min_ns{}, max_ns{}, overrun_count{}, jitter_max_ns{}, p99_ns{};
+	struct Summary
+	{
+		std::uint64_t count{};
+		std::uint64_t min_ns{};
+		std::uint64_t max_ns{};
+		std::uint64_t overrun_count{};
+		std::uint64_t jitter_max_ns{};
+		std::uint64_t p99_ns{};
 		double mean_ns{};
 	};
-	explicit RtStats(std::uint64_t period_ns) : period_(period_ns) {}
-	void record(std::uint64_t ns) noexcept {
+	explicit RtStats(std::uint64_t period_ns) : period_(period_ns)
+	{
+	}
+	void record(std::uint64_t ns) noexcept
+	{
 		auto & s = summary_;
 		s.min_ns = s.count ? std::min(s.min_ns, ns) : ns;
 		s.max_ns = std::max(s.max_ns, ns);
@@ -24,16 +33,22 @@ public:
 		s.overrun_count += ns > period_;
 		s.jitter_max_ns = std::max(s.jitter_max_ns, ns > period_ ? ns - period_ : period_ - ns);
 		std::size_t bucket = 0;
-		for (auto bits = ns; bits; bits >>= 1) ++bucket;
+		for (std::uint64_t bits = ns; bits; bits >>= 1)
+		{
+			++bucket;
+		}
 		++histogram_[bucket];
 	}
-	Summary snapshot() const noexcept {
-		auto s = summary_;
+	Summary snapshot() const noexcept
+	{
+		Summary s = summary_;
 		// Nearest-rank p99, reported at the inclusive upper edge of its bucket.
-		auto rank = s.count - s.count / 100;
-		for (std::size_t i = 0; i < histogram_.size(); ++i) {
-			if (histogram_[i] >= rank) {
-				auto upper = i == 64 ? std::numeric_limits<std::uint64_t>::max() : (std::uint64_t{1} << i) - 1;
+		std::uint64_t rank = s.count - s.count / 100;
+		for (std::size_t i = 0; i < histogram_.size(); ++i)
+		{
+			if (histogram_[i] >= rank)
+			{
+				std::uint64_t upper = i == 64 ? std::numeric_limits<std::uint64_t>::max() : (std::uint64_t{1} << i) - 1;
 				s.p99_ns = std::min(upper, s.max_ns);
 				break;
 			}
@@ -41,6 +56,7 @@ public:
 		}
 		return s;
 	}
+
 private:
 	std::uint64_t period_;
 	Summary summary_{};

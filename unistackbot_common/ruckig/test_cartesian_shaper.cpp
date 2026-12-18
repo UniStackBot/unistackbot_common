@@ -1,12 +1,12 @@
 // CartesianShaper 组件测试 (g++ 直编, 同组件三件套规范)。
 // 覆盖: init 校验 / 未 reset / 位置与姿态双到位 / 恒定姿态直通 / NaN 与非法四元数
 //       拒绝 / 点流平滑 / 中途重定向连续性 / 大转角最短路径 / 观测面。
-#include <Eigen/Geometry>
+#include "ruckig/cartesian_shaper.hpp"
 
 #include <cmath>
 #include <cstdio>
 
-#include "ruckig/cartesian_shaper.hpp"
+#include <Eigen/Geometry>
 
 using unistackbot_common::CartesianShaper;
 using unistackbot_common::ShaperPose;
@@ -14,16 +14,28 @@ using unistackbot_common::ShaperPose;
 static int g_checks = 0;
 static int g_failed = 0;
 
-#define CHECK(cond, msg) do { \
-		++g_checks; \
-		if (!(cond)) { ++g_failed; std::printf("  FAIL: %s (line %d)\n", msg, __LINE__); return 1; } \
+#define CHECK(cond, msg)                                                                                                                                                                               \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		++g_checks;                                                                                                                                                                                    \
+		if (!(cond))                                                                                                                                                                                   \
+		{                                                                                                                                                                                              \
+			++g_failed;                                                                                                                                                                                \
+			std::printf("  FAIL: %s (line %d)\n", msg, __LINE__);                                                                                                                                      \
+			return 1;                                                                                                                                                                                  \
+		}                                                                                                                                                                                              \
 	} while (0)
 
 static ShaperPose pose(double x, double y, double z, double qw, double qx, double qy, double qz)
 {
 	ShaperPose p;
-	p.x = x; p.y = y; p.z = z;
-	p.qw = qw; p.qx = qx; p.qy = qy; p.qz = qz;
+	p.x = x;
+	p.y = y;
+	p.z = z;
+	p.qw = qw;
+	p.qx = qx;
+	p.qy = qy;
+	p.qz = qz;
 	return p;
 }
 
@@ -109,7 +121,10 @@ static int test_orientation()
 	s.reset(start);
 	const Eigen::Quaterniond qz(Eigen::AngleAxisd(M_PI / 2.0, Eigen::Vector3d::UnitZ()));
 	ShaperPose target = poseAt(0.0, 0.0, 0.0);
-	target.qw = qz.w(); target.qx = qz.x(); target.qy = qz.y(); target.qz = qz.z();
+	target.qw = qz.w();
+	target.qx = qz.x();
+	target.qy = qz.y();
+	target.qz = qz.z();
 	ShaperPose out = start;
 	for (int i = 0; i < 3000; ++i)
 	{
@@ -133,7 +148,7 @@ static int test_stream()
 	double max_step = 0.0;
 	for (int i = 1; i <= 500; ++i)
 	{
-		ShaperPose target = poseAt(0.0002 * i, 0.0001 * i, 0.0);   // 50Hz 等效 0.1m/s 斜坡
+		ShaperPose target = poseAt(0.0002 * i, 0.0001 * i, 0.0); // 50Hz 等效 0.1m/s 斜坡
 		const auto r = s.update(target, out);
 		CHECK(r == CartesianShaper::UpdateResult::Ok, "正常流不应 Hold");
 		const double step = std::hypot(out.x - prev.x, out.y - prev.y, out.z - prev.z);
@@ -142,7 +157,7 @@ static int test_stream()
 		CHECK(quatDot(out, start) > 1.0 - 1e-12, "恒定姿态直通");
 		prev = out;
 	}
-	CHECK(max_step <= 0.5 * 0.002 + 1e-9, "步长不越速度限");   // vmax=0.5 m/s
+	CHECK(max_step <= 0.5 * 0.002 + 1e-9, "步长不越速度限"); // vmax=0.5 m/s
 	return 0;
 }
 
@@ -166,12 +181,12 @@ static int test_sanitation()
 	r = s.update(bad, out);
 	CHECK(r == CartesianShaper::UpdateResult::Hold, "NaN 位置应 Hold");
 	CHECK(s.lastError() == CartesianShaper::NonFiniteTarget, "错误码 400");
-	bad = pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);   // 零范数四元数
+	bad = pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); // 零范数四元数
 	r = s.update(bad, out);
 	CHECK(r == CartesianShaper::UpdateResult::Hold, "零范数四元数应 Hold");
 	const uint64_t errs = s.errorCount();
 	CHECK(errs >= 3, "错误计数累计");
-	r = s.update(good, out);   // 自愈: 合法目标恢复 Ok
+	r = s.update(good, out); // 自愈: 合法目标恢复 Ok
 	CHECK(r == CartesianShaper::UpdateResult::Ok, "错误后自愈");
 	return 0;
 }
@@ -189,7 +204,7 @@ static int test_redirect()
 	double max_step = 0.0;
 	for (int i = 0; i < 1500; ++i)
 	{
-		ShaperPose target = (i < 200) ? poseAt(0.3, 0.0, 0.0) : poseAt(0.0, 0.3, 0.0);   // 中途换向
+		ShaperPose target = (i < 200) ? poseAt(0.3, 0.0, 0.0) : poseAt(0.0, 0.3, 0.0); // 中途换向
 		(void)s.update(target, out);
 		// 逐轴速度限检查 (限值是逐轴语义: 斜线合成速度可达 √2·vmax, 合法)
 		const double sx = std::fabs(out.x - prev.x);
@@ -215,7 +230,10 @@ static int test_large_angle()
 	s.reset(start);
 	const Eigen::Quaterniond q1(Eigen::AngleAxisd(179.0 * M_PI / 180.0, Eigen::Vector3d::UnitX()));
 	ShaperPose target = poseAt(0.0, 0.0, 0.0);
-	target.qw = q1.w(); target.qx = q1.x(); target.qy = q1.y(); target.qz = q1.z();
+	target.qw = q1.w();
+	target.qx = q1.x();
+	target.qy = q1.y();
+	target.qz = q1.z();
 	ShaperPose out = start;
 	for (int i = 0; i < 6000; ++i)
 	{
@@ -227,8 +245,10 @@ static int test_large_angle()
 	(void)s2.init(0.002, lim);
 	s2.reset(start);
 	ShaperPose target2 = target;
-	target2.qw = -target2.qw; target2.qx = -target2.qx;
-	target2.qy = -target2.qy; target2.qz = -target2.qz;
+	target2.qw = -target2.qw;
+	target2.qx = -target2.qx;
+	target2.qy = -target2.qy;
+	target2.qz = -target2.qz;
 	ShaperPose out2 = start;
 	for (int i = 0; i < 6000; ++i)
 	{
@@ -259,15 +279,24 @@ int main()
 {
 	std::printf("CartesianShaper 组件测试\n");
 	int rc = 0;
-	rc |= test_init();            std::printf("[1] init 校验            %s\n", g_failed ? "..." : "ok");
-	rc |= test_not_ready();       std::printf("[2] 未 reset Hold         %s\n", g_failed ? "..." : "ok");
-	rc |= test_position();        std::printf("[3] 位置到位+速度限       %s\n", g_failed ? "..." : "ok");
-	rc |= test_orientation();     std::printf("[4] 姿态到位             %s\n", g_failed ? "..." : "ok");
-	rc |= test_stream();          std::printf("[5] 点流平滑+姿态直通    %s\n", g_failed ? "..." : "ok");
-	rc |= test_sanitation();      std::printf("[6] 输入消毒+自愈        %s\n", g_failed ? "..." : "ok");
-	rc |= test_redirect();        std::printf("[7] 中途重定向连续       %s\n", g_failed ? "..." : "ok");
-	rc |= test_large_angle();     std::printf("[8] 大转角+最短路径      %s\n", g_failed ? "..." : "ok");
-	rc |= test_observability();   std::printf("[9] 观测面               %s\n", g_failed ? "..." : "ok");
+	rc |= test_init();
+	std::printf("[1] init 校验            %s\n", g_failed ? "..." : "ok");
+	rc |= test_not_ready();
+	std::printf("[2] 未 reset Hold         %s\n", g_failed ? "..." : "ok");
+	rc |= test_position();
+	std::printf("[3] 位置到位+速度限       %s\n", g_failed ? "..." : "ok");
+	rc |= test_orientation();
+	std::printf("[4] 姿态到位             %s\n", g_failed ? "..." : "ok");
+	rc |= test_stream();
+	std::printf("[5] 点流平滑+姿态直通    %s\n", g_failed ? "..." : "ok");
+	rc |= test_sanitation();
+	std::printf("[6] 输入消毒+自愈        %s\n", g_failed ? "..." : "ok");
+	rc |= test_redirect();
+	std::printf("[7] 中途重定向连续       %s\n", g_failed ? "..." : "ok");
+	rc |= test_large_angle();
+	std::printf("[8] 大转角+最短路径      %s\n", g_failed ? "..." : "ok");
+	rc |= test_observability();
+	std::printf("[9] 观测面               %s\n", g_failed ? "..." : "ok");
 	std::printf("%s: %d 断言, %d 失败\n", g_failed ? "FAIL" : "PASS", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

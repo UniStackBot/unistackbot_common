@@ -18,7 +18,10 @@ static int g_failures = 0;
 void check(bool ok, const char * name)
 {
 	std::printf("%s: %s\n", ok ? "PASS" : "FAIL", name);
-	if (!ok) {++g_failures;}
+	if (!ok)
+	{
+		++g_failures;
+	}
 }
 
 // ---- RT 零分配检测 (ulog/dls_ik 同款钩子) ----
@@ -26,26 +29,40 @@ static bool g_counting = false;
 static std::size_t g_allocs = 0;
 void * operator new(std::size_t sz)
 {
-	if (g_counting) {++g_allocs;}
+	if (g_counting)
+	{
+		++g_allocs;
+	}
 	return std::malloc(sz ? sz : 1);
 }
-void operator delete(void * p) noexcept {std::free(p);}
-void operator delete(void * p, std::size_t) noexcept {std::free(p);}
+void operator delete(void * p) noexcept
+{
+	std::free(p);
+}
+void operator delete(void * p, std::size_t) noexcept
+{
+	std::free(p);
+}
 
-template <std::size_t N>
-bool limitsHeld(const ruckig::OutputParameter<N> & o, const std::array<double, N> & vmax, const std::array<double, N> & amax)
+template <std::size_t N> bool limitsHeld(const ruckig::OutputParameter<N> & o, const std::array<double, N> & vmax, const std::array<double, N> & amax)
 {
 	for (std::size_t i = 0; i < N; ++i)
 	{
-		if (std::fabs(o.new_velocity[i]) > vmax[i] + 1e-6) {return false;}
-		if (std::fabs(o.new_acceleration[i]) > amax[i] + 1e-6) {return false;}
+		if (std::fabs(o.new_velocity[i]) > vmax[i] + 1e-6)
+		{
+			return false;
+		}
+		if (std::fabs(o.new_acceleration[i]) > amax[i] + 1e-6)
+		{
+			return false;
+		}
 	}
 	return true;
 }
 
 int main()
 {
-	constexpr double DT = 0.002;   // 500Hz
+	constexpr double DT = 0.002; // 500Hz
 
 	// ===== T1 单轴到位 =====
 	{
@@ -57,13 +74,18 @@ int main()
 		in.max_velocity = {1.0};
 		in.max_acceleration = {2.0};
 		in.max_jerk = {10.0};
-		std::array<double, 1> vmax{1.0}, amax{2.0};
-		bool ok_limits = true, finished = false;
+		std::array<double, 1> vmax{1.0};
+		std::array<double, 1> amax{2.0};
+		bool ok_limits = true;
+		bool finished = false;
 		double t_end = 0.0;
-		for (int i = 0; i < 3000; ++i)   // 上限 6s
+		for (int i = 0; i < 3000; ++i) // 上限 6s
 		{
 			const auto r = otg.update(in, out);
-			if (!limitsHeld(out, vmax, amax)) {ok_limits = false;}
+			if (!limitsHeld(out, vmax, amax))
+			{
+				ok_limits = false;
+			}
 			if (r == ruckig::Result::Finished)
 			{
 				finished = true;
@@ -93,13 +115,19 @@ int main()
 			in.max_acceleration[i] = 5.0;
 			in.max_jerk[i] = 20.0;
 		}
-		std::array<double, 7> vmax{}, amax{};
-		vmax.fill(3.0); amax.fill(5.0);
-		bool finished = false, ok_limits = true;
+		std::array<double, 7> vmax{};
+		std::array<double, 7> amax{};
+		vmax.fill(3.0);
+		amax.fill(5.0);
+		bool finished = false;
+		bool ok_limits = true;
 		for (int i = 0; i < 5000; ++i)
 		{
 			const auto r = otg.update(in, out);
-			if (!limitsHeld(out, vmax, amax)) {ok_limits = false;}
+			if (!limitsHeld(out, vmax, amax))
+			{
+				ok_limits = false;
+			}
 			if (r == ruckig::Result::Finished)
 			{
 				finished = true;
@@ -125,17 +153,24 @@ int main()
 			in.max_acceleration[i] = 5.0;
 			in.max_jerk[i] = 20.0;
 		}
-		std::array<double, 7> vmax{}, amax{};
-		vmax.fill(3.0); amax.fill(5.0);
+		std::array<double, 7> vmax{};
+		std::array<double, 7> amax{};
+		vmax.fill(3.0);
+		amax.fill(5.0);
 		// 慢上层: 10Hz 换目标 (500Hz 控制的 1/50), 目标来回摆动
 		const int n_targets = 4;
-		double last_pos[7] = {0}, last_vel[7] = {0};
-		bool ok_pos_cont = true, ok_vel_cont = true, ok_limits = true, reached_final = false;
-		double worst_dpos = 0.0, worst_dvel = 0.0;
+		double last_pos[7] = {0};
+		double last_vel[7] = {0};
+		bool ok_pos_cont = true;
+		bool ok_vel_cont = true;
+		bool ok_limits = true;
+		bool reached_final = false;
+		double worst_dpos = 0.0;
+		double worst_dvel = 0.0;
 		int target_i = 0;
-		for (int i = 0; i < 7500; ++i)   // 15s @500Hz
+		for (int i = 0; i < 7500; ++i) // 15s @500Hz
 		{
-			if (i % 500 == 0 && target_i < n_targets)   // 每 1s 一个新目标
+			if (i % 500 == 0 && target_i < n_targets) // 每 1s 一个新目标
 			{
 				const double dir = (target_i % 2 == 0) ? 1.0 : -1.0;
 				for (std::size_t k = 0; k < 7; ++k)
@@ -152,12 +187,21 @@ int main()
 				const double dvel = std::fabs(out.new_velocity[k] - last_vel[k]);
 				worst_dpos = std::max(worst_dpos, dpos);
 				worst_dvel = std::max(worst_dvel, dvel);
-				if (dpos > vmax[k] * DT + 1e-9) {ok_pos_cont = false;}
-				if (dvel > amax[k] * DT + 1e-9) {ok_vel_cont = false;}
+				if (dpos > vmax[k] * DT + 1e-9)
+				{
+					ok_pos_cont = false;
+				}
+				if (dvel > amax[k] * DT + 1e-9)
+				{
+					ok_vel_cont = false;
+				}
 				last_pos[k] = out.new_position[k];
 				last_vel[k] = out.new_velocity[k];
 			}
-			if (!limitsHeld(out, vmax, amax)) {ok_limits = false;}
+			if (!limitsHeld(out, vmax, amax))
+			{
+				ok_limits = false;
+			}
 			if (r == ruckig::Result::Finished && target_i == n_targets)
 			{
 				reached_final = true;
@@ -188,10 +232,13 @@ int main()
 			in.max_jerk[i] = 20.0;
 		}
 		// 预热 (首触)
-		for (int i = 0; i < 10; ++i) {otg.update(in, out);}
+		for (int i = 0; i < 10; ++i)
+		{
+			otg.update(in, out);
+		}
 		// 稳态: 1000 次 update, 重定向每 50 拍换目标 (制造完整计算路径)
 		std::vector<double> times;
-		times.reserve(1000);   // 预留必须在计数窗口外 (reserve 本身是 malloc)
+		times.reserve(1000); // 预留必须在计数窗口外 (reserve 本身是 malloc)
 		g_counting = true;
 		g_allocs = 0;
 		for (int i = 0; i < 1000; ++i)

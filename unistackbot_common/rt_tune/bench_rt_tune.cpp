@@ -13,26 +13,27 @@
  * 编译 (组件目录内, 同 ulog 范本):
  *   g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic bench_rt_tune.cpp -o /tmp/bench_rt_tune -pthread
  */
+#include "rt_tune.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <sys/mman.h>
 #include <thread>
 #include <vector>
 
-#include "rt_tune.hpp"
+#include <sys/mman.h>
 
 namespace
 {
 
 constexpr int kCpuA = 1;
 constexpr int kCpuB = 2;
-constexpr int kPrioA = 80;  // 核1: CM update 档 (与 controllers yaml thread_priority 一致)
-constexpr int kPrioB = 90;  // 核2: 总线主站档 (IgH EtherCAT, yaml 注释预留)
-constexpr long long kWarmupIters = 100;          // 预热拍: 缺页/冷cache/分支预测 不入统计 (③)
-constexpr size_t kStackPadBytes = 256u * 1024u;  // 栈预热深度: 触碰深栈页让缺页发生在此 (②)
+constexpr int kPrioA = 80;                      // 核1: CM update 档 (与 controllers yaml thread_priority 一致)
+constexpr int kPrioB = 90;                      // 核2: 总线主站档 (IgH EtherCAT, yaml 注释预留)
+constexpr long long kWarmupIters = 100;         // 预热拍: 缺页/冷cache/分支预测 不入统计 (③)
+constexpr size_t kStackPadBytes = 256u * 1024u; // 栈预热深度: 触碰深栈页让缺页发生在此 (②)
 
 struct Stats
 {
@@ -71,7 +72,7 @@ timespec toTimespec(double ns)
 	return ts;
 }
 
-double percentileUs(std::vector<double> &v, double p)
+double percentileUs(std::vector<double> & v, double p)
 {
 	if (v.empty())
 	{
@@ -82,7 +83,7 @@ double percentileUs(std::vector<double> &v, double p)
 	return v[idx];
 }
 
-void benchMain(ThreadArg *a)
+void benchMain(ThreadArg * a)
 {
 	// ---- 栈预热 (②): mlockall 只锁驻留策略不预分配匿名页, 深栈页缺页必须发生在
 	//      这里 (volatile 触碰每页首字节), 而不是测量拍内 ----
@@ -91,7 +92,7 @@ void benchMain(ThreadArg *a)
 	{
 		pad[i] = 0;
 	}
-	asm volatile("" ::"r"(pad) : "memory");  // 逃逸屏障: 触碰不可被优化掉
+	asm volatile("" ::"r"(pad) : "memory"); // 逃逸屏障: 触碰不可被优化掉
 
 	char name[16];
 	std::snprintf(name, sizeof(name), "rt_bench_%d", a->cpu);
@@ -109,10 +110,10 @@ void benchMain(ThreadArg *a)
 
 		if (i < kWarmupIters)
 		{
-			continue;  // 预热拍不入统计 (③)
+			continue; // 预热拍不入统计 (③)
 		}
 
-		Stats &s = a->st;  // all_us 已在 main 侧 resize+populate, 此处只下标写, 零分配 (①)
+		Stats & s = a->st; // all_us 已在 main 侧 resize+populate, 此处只下标写, 零分配 (①)
 		const size_t k = static_cast<size_t>(i - kWarmupIters);
 		++s.n;
 		s.sum_us += lat_us;
@@ -140,9 +141,9 @@ void benchMain(ThreadArg *a)
 	}
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char **argv)
+int main(int argc, char ** argv)
 {
 	if (argc < 3)
 	{
@@ -184,12 +185,13 @@ int main(int argc, char **argv)
 	thb.join();
 
 	int fail = 0;
-	for (const ThreadArg *a : {&ta, &tb})
+	for (const ThreadArg * a : {&ta, &tb})
 	{
-		const Stats &s = a->st;
+		const Stats & s = a->st;
 		std::vector<double> v = s.all_us;
-		std::printf("cpu%d: n=%lld min=%.1f avg=%.1f p50=%.1f p99=%.1f max=%.1f | >10µs=%lld >50µs=%lld >100µs=%lld\n", a->cpu, s.n, s.min_us, s.sum_us / static_cast<double>(s.n),
-			percentileUs(v, 0.50), percentileUs(v, 0.99), s.max_us, s.over_10, s.over_50, s.over_100);
+		std::printf(
+			"cpu%d: n=%lld min=%.1f avg=%.1f p50=%.1f p99=%.1f max=%.1f | >10µs=%lld >50µs=%lld >100µs=%lld\n", a->cpu, s.n, s.min_us, s.sum_us / static_cast<double>(s.n), percentileUs(v, 0.50),
+			percentileUs(v, 0.99), s.max_us, s.over_10, s.over_50, s.over_100);
 		if (a->tune_rc != unistackbot_common::rt_tune::kOk)
 		{
 			std::printf("FAIL: cpu%d rt_tune::apply rc=%d (期望 0 = 绑核+FIFO 双成功)\n", a->cpu, a->tune_rc);

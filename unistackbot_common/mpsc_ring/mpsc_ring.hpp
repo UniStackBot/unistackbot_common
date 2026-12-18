@@ -55,8 +55,7 @@ inline void cpu_relax() noexcept
  * 无弃单论证: 逐出只过已发布 → 未发布占位永不被越过 → 等待者恒有 pos ≥ head
  *   (无 2.2 下溢路径); head 的暂时阻塞只来自"在途 memcpy" (其写者不等待任何人) → 有界
  */
-template <typename T, size_t Capacity>
-class MpscRing
+template <typename T, size_t Capacity> class MpscRing
 {
 	static_assert(Capacity != 0 && (Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");
 	static_assert(std::is_trivially_copyable_v<T>, "MpscRing requires a trivially copyable POD type");
@@ -66,7 +65,7 @@ public:
 	{
 		for (size_t i = 0; i < Capacity; ++i)
 		{
-			cells_[i].seq.store(2 * i, std::memory_order_relaxed);   // 初始: 槽 i 空待代 i (编码 2g)
+			cells_[i].seq.store(2 * i, std::memory_order_relaxed); // 初始: 槽 i 空待代 i (编码 2g)
 		}
 	}
 
@@ -101,7 +100,7 @@ public:
 			}
 			else
 			{
-				cpu_relax();   // head 上是在途写入 → 有界稍候 (写者仅 memcpy, 无等待依赖)
+				cpu_relax(); // head 上是在途写入 → 有界稍候 (写者仅 memcpy, 无等待依赖)
 			}
 		}
 		// 本代唯一写者 (占位互斥 + seq 门双重保证); 逐字节原子写: 消除读写交叠的 UB
@@ -126,7 +125,7 @@ public:
 			const uint64_t s1 = cell.seq.load(std::memory_order_acquire);
 			if (s1 != 2 * h + 1)
 			{
-				return false;   // 空 / head 上为在途写入
+				return false; // 空 / head 上为在途写入
 			}
 			// 逐字节原子读到局部缓冲: 交叠为定义良好的竞争, 混合内容由校验兜底;
 			// 局部缓冲同时保证契约 "false 时 out 保持原值" (旧版 continue 路径会污染 out, 顺手修正)
@@ -143,12 +142,12 @@ public:
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 			if (cell.seq.load(std::memory_order_acquire) != s1)
 			{
-				continue;   // 拷贝期间槽已换代 (被逐出重写) → 本条作废, 从最新 head 重试
+				continue; // 拷贝期间槽已换代 (被逐出重写) → 本条作废, 从最新 head 重试
 			}
 			if (head_.compare_exchange_strong(h, h + 1, std::memory_order_acq_rel, std::memory_order_acquire))
 			{
-				std::memcpy(&out, buffer, sizeof(T));   // 校验已过, 缓冲内容完整 → 落地
-				cell.seq.store(2 * (h + Capacity), std::memory_order_release);   // 释放槽 (与逐出标记同值, 两路径收敛)
+				std::memcpy(&out, buffer, sizeof(T));                          // 校验已过, 缓冲内容完整 → 落地
+				cell.seq.store(2 * (h + Capacity), std::memory_order_release); // 释放槽 (与逐出标记同值, 两路径收敛)
 				return true;
 			}
 			// CAS 失败 = 逐出者抢先通过 → 从最新 head 重试
@@ -174,16 +173,16 @@ private:
 
 	struct Cell
 	{
-		std::atomic<uint64_t> seq{0};   // 槽状态权威 (空/已发布/释放标记), 见类头协议
+		std::atomic<uint64_t> seq{0}; // 槽状态权威 (空/已发布/释放标记), 见类头协议
 		// 载荷: 原子字节存储 —— 读写交叠从 UB 变为定义良好 (混合内容由 seq 双验证兜底)
 		std::array<std::atomic<uint8_t>, sizeof(T)> bytes{};
 	};
 
-	alignas(64) std::atomic<uint64_t> tail_{0};   // 占位游标 (多写者, FAA)
-	alignas(64) std::atomic<uint64_t> head_{0};   // 消费游标 (消费者推进 + 生产者逐出, 全 CAS)
+	alignas(64) std::atomic<uint64_t> tail_{0}; // 占位游标 (多写者, FAA)
+	alignas(64) std::atomic<uint64_t> head_{0}; // 消费游标 (消费者推进 + 生产者逐出, 全 CAS)
 	alignas(64) std::atomic<uint64_t> evicted_{0};
 	alignas(64) std::array<Cell, Capacity> cells_;
 };
 
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__MPSC_RING_HPP_
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__MPSC_RING_HPP_

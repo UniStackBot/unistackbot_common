@@ -1,17 +1,22 @@
 #include "rt_tune/rt_tune.hpp"
-#include <initializer_list>
+
 #include <cassert>
 #include <cstdlib>
+#include <initializer_list>
+
 #include <sys/stat.h>
 #include <sys/wait.h>
 
 int main()
 {
 	using namespace unistackbot_common::rt_tune;
-	std::int64_t runtime, period, old;
+	std::int64_t runtime;
+	std::int64_t period;
+	std::int64_t old;
 	assert(read_rt_throttle(runtime, period) == 0 && period > 0);
 	std::printf("read-only kernel %lld/%lld us\n", (long long)runtime, (long long)period);
-	char r[] = "/tmp/rt-runtime-XXXXXX", p[] = "/tmp/rt-period-XXXXXX";
+	char r[] = "/tmp/rt-runtime-XXXXXX";
+	char p[] = "/tmp/rt-period-XXXXXX";
 	int fd = mkstemp(r);
 	assert(fd >= 0 && write(fd, "950000\n", 7) == 7);
 	close(fd);
@@ -21,13 +26,20 @@ int main()
 	assert(disable_rt_throttle(&old, r) == 0 && old == 950000);
 	assert(read_rt_throttle(runtime, period, r, p) == 0 && runtime == -1 && period == 1000000);
 	assert(restore_rt_throttle(old, r) == 0);
-	for (int invalid : {0, -2}) assert(restore_rt_throttle(invalid, r) == EINVAL);
+	for (int invalid : {0, -2})
+	{
+		assert(restore_rt_throttle(invalid, r) == EINVAL);
+	}
 	assert(read_rt_throttle(runtime, period, r, p) == 0 && runtime == old);
 	assert(chmod(r, 0444) == 0);
-	const auto pid = fork();
+	const pid_t pid = fork();
 	assert(pid >= 0);
-	if (!pid) {
-		if (!geteuid()) assert(setuid(65534) == 0);
+	if (!pid)
+	{
+		if (!geteuid())
+		{
+			assert(setuid(65534) == 0);
+		}
 		_exit(disable_rt_throttle(nullptr, r) == EACCES ? 0 : 1);
 	}
 	int status;
@@ -38,7 +50,13 @@ int main()
 	cpu_set_t allowed{};
 	assert(!pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed));
 	std::vector<int> cores;
-	for (int i = 0; i < CPU_SETSIZE; ++i) if (CPU_ISSET(i, &allowed)) cores.push_back(i);
+	for (int i = 0; i < CPU_SETSIZE; ++i)
+	{
+		if (CPU_ISSET(i, &allowed))
+		{
+			cores.push_back(i);
+		}
+	}
 	assert(!cores.empty());
 	ThreadSpec spec;
 	spec.name = "w_left_arm_controller";
@@ -47,7 +65,8 @@ int main()
 	char name[16]{};
 	assert(!pthread_getname_np(pthread_self(), name, sizeof(name)));
 	assert(!std::strcmp(name, "w_left_arm_cont"));
-	auto mask = [] {
+	auto mask = []
+	{
 		cpu_set_t set{};
 		assert(!pthread_getaffinity_np(pthread_self(), sizeof(set), &set));
 		return set;
@@ -58,10 +77,11 @@ int main()
 	spec.cpu = -1;
 	assert(apply(spec) & kAffinityFailed);
 	assert(!pthread_setaffinity_np(pthread_self(), sizeof(allowed), &allowed));
-	if (cores.size() > 1) {
+	if (cores.size() > 1)
+	{
 		assert(!apply(spec));
 		auto rest = mask();
-		assert(!CPU_ISSET(cores.front(), &rest) && CPU_COUNT(&rest) == CPU_COUNT(&allowed)-1);
+		assert(!CPU_ISSET(cores.front(), &rest) && CPU_COUNT(&rest) == CPU_COUNT(&allowed) - 1);
 		spec.cpu = cores.front();
 		assert(apply(spec) & kAffinityFailed);
 		rest = mask();

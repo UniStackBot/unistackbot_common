@@ -46,19 +46,20 @@ void run_flood()
 	std::thread ts[4];
 	for (int t = 0; t < 4; ++t)
 	{
-		ts[t] = std::thread([&]()
-		{
-			for (uint64_t n = 0; n < kPer; ++n)
+		ts[t] = std::thread(
+			[&]()
 			{
-				const auto s = std::chrono::steady_clock::now();
-				ULOG_INFO("flood-%llu-payload-xxxxxxxxxxxxxxxx", static_cast<unsigned long long>(n));
-				const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - s).count();
-				if (static_cast<uint64_t>(dt) > max_emit_ns)
+				for (uint64_t n = 0; n < kPer; ++n)
 				{
-					max_emit_ns = static_cast<uint64_t>(dt);
+					const auto s = std::chrono::steady_clock::now();
+					ULOG_INFO("flood-%llu-payload-xxxxxxxxxxxxxxxx", static_cast<unsigned long long>(n));
+					const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - s).count();
+					if (static_cast<uint64_t>(dt) > max_emit_ns)
+					{
+						max_emit_ns = static_cast<uint64_t>(dt);
+					}
 				}
-			}
-		});
+			});
 	}
 	for (auto & t : ts)
 	{
@@ -66,11 +67,12 @@ void run_flood()
 	}
 	ulog_shutdown();
 	(void)t0;
-	std::printf("  洪泛 4×25000: max_emit=%lluus dropped=%llu 账目=%s\n", static_cast<unsigned long long>(max_emit_ns / 1000), static_cast<unsigned long long>(ulog_dropped()),
+	std::printf(
+		"  洪泛 4×25000: max_emit=%lluus dropped=%llu 账目=%s\n", static_cast<unsigned long long>(max_emit_ns / 1000), static_cast<unsigned long long>(ulog_dropped()),
 		ulog_written() + ulog_dropped() == 4 * kPer ? "守恒" : "破缺!");
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {

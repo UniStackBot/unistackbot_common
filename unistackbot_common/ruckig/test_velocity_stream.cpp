@@ -4,20 +4,35 @@
  *
  * 覆盖: init 校验 / 阶跃跟随 (a 界) / 目标反转 S 曲线 (j 界) / 减速到零 /
  *       NaN 拒绝 (Hold 恒有效) / 幅值钳 / 重锚 / 观测计数 */
+#include "otg_stream.hpp"
+
 #include <cmath>
 #include <cstdio>
 
-#include "otg_stream.hpp"
-
 using unistackbot_common::VelocityStream;
 
-static int g_pass = 0, g_fail = 0;
-#define CHECK(cond, msg) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("FAIL: %s\n", msg); } } while (0)
+static int g_pass = 0;
+static int g_fail = 0;
+#define CHECK(cond, msg)                                                                                                                                                                               \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (cond)                                                                                                                                                                                      \
+		{                                                                                                                                                                                              \
+			++g_pass;                                                                                                                                                                                  \
+		}                                                                                                                                                                                              \
+		else                                                                                                                                                                                           \
+		{                                                                                                                                                                                              \
+			++g_fail;                                                                                                                                                                                  \
+			std::printf("FAIL: %s\n", msg);                                                                                                                                                            \
+		}                                                                                                                                                                                              \
+	} while (0)
 
 int main()
 {
-	constexpr double dt = 0.002;   // 500Hz
-	constexpr double a_max = 2.0, j_max = 10.0, v_max = 1.5;
+	constexpr double dt = 0.002; // 500Hz
+	constexpr double a_max = 2.0;
+	constexpr double j_max = 10.0;
+	constexpr double v_max = 1.5;
 	VelocityStream<3>::Limits lim{};
 	lim.max_velocity.fill(v_max);
 	lim.max_acceleration.fill(a_max);
@@ -26,9 +41,11 @@ int main()
 	// ---- init 校验: 负值/非有限/越 1e9 拒; dt 非法拒 ----
 	{
 		VelocityStream<3> s;
-		auto bad = lim; bad.max_acceleration[1] = -1.0;
+		auto bad = lim;
+		bad.max_acceleration[1] = -1.0;
 		CHECK(!s.init(dt, bad), "init 拒负加速度");
-		auto big = lim; big.max_velocity[2] = 1e10;
+		auto big = lim;
+		big.max_velocity[2] = 1e10;
 		CHECK(!s.init(dt, big), "init 拒超 1e9");
 		CHECK(!s.init(0.0, lim), "init 拒 dt=0");
 		CHECK(s.init(dt, lim), "init 合法通过");
@@ -49,13 +66,17 @@ int main()
 	s.reset(zero);
 	{
 		std::array<double, 3> out{};
-		double vprev = 0.0, max_dv = 0.0;
+		double vprev = 0.0;
+		double max_dv = 0.0;
 		for (int k = 0; k < 2000; ++k)
 		{
 			std::array<double, 3> tgt{1.0, 0.0, 0.0};
 			CHECK(s.update(tgt, out) == VelocityStream<3>::UpdateResult::Ok, "阶跃 Ok");
 			const double dv = std::fabs(out[0] - vprev);
-			if (dv > max_dv) { max_dv = dv; }
+			if (dv > max_dv)
+			{
+				max_dv = dv;
+			}
 			vprev = out[0];
 		}
 		CHECK(max_dv / dt <= a_max * 1.15, "加速度界 (含离散化余量)");
@@ -66,7 +87,10 @@ int main()
 	// ---- 目标反转 1.0→-1.0: j 界 (加速度变化率受限) + 无速度跳变 ----
 	{
 		std::array<double, 3> out{};
-		double aprev = 0.0, max_da = 0.0, max_dv = 0.0, vprev = 1.0;
+		double aprev = 0.0;
+		double max_da = 0.0;
+		double max_dv = 0.0;
+		double vprev = 1.0;
 		for (int k = 0; k < 3000; ++k)
 		{
 			std::array<double, 3> tgt{-1.0, 0.0, 0.0};
@@ -74,9 +98,16 @@ int main()
 			const auto a = s.lastAcceleration();
 			const double dv = std::fabs(out[0] - vprev);
 			const double da = std::fabs(a[0] - aprev);
-			if (dv > max_dv) { max_dv = dv; }
-			if (da > max_da) { max_da = da; }
-			vprev = out[0]; aprev = a[0];
+			if (dv > max_dv)
+			{
+				max_dv = dv;
+			}
+			if (da > max_da)
+			{
+				max_da = da;
+			}
+			vprev = out[0];
+			aprev = a[0];
 		}
 		CHECK(max_dv / dt <= a_max * 1.15, "反转加速度界");
 		CHECK(max_da / dt <= j_max * 1.5, "反转加加速度界 (含离散化余量)");
@@ -97,7 +128,10 @@ int main()
 	{
 		std::array<double, 3> out{};
 		std::array<double, 3> ok_tgt{0.5, 0.0, 0.0};
-		for (int k = 0; k < 500; ++k) { (void)s.update(ok_tgt, out); }
+		for (int k = 0; k < 500; ++k)
+		{
+			(void)s.update(ok_tgt, out);
+		}
 		const double safe = out[0];
 		const uint64_t errs = s.errorCount();
 		std::array<double, 3> nan_tgt{std::nan(""), 0.0, 0.0};
@@ -105,7 +139,10 @@ int main()
 		CHECK(std::fabs(out[0] - safe) < 1e-12, "Hold 输出=安全保持值");
 		CHECK(s.errorCount() == errs + 1, "错误计数+1");
 		CHECK(s.lastError() == VelocityStream<3>::NonFiniteTarget, "错误码 NonFiniteTarget");
-		for (int k = 0; k < 50; ++k) { (void)s.update(ok_tgt, out); }   // 自愈: 合法目标恢复 Ok
+		for (int k = 0; k < 50; ++k)
+		{
+			(void)s.update(ok_tgt, out);
+		} // 自愈: 合法目标恢复 Ok
 		CHECK(s.update(ok_tgt, out) == VelocityStream<3>::UpdateResult::Ok, "NaN 后自愈 Ok");
 	}
 

@@ -43,7 +43,7 @@ flowchart LR
 | `sp_ring/` | `SpscRing`、`SpscSlotQueue` | SPSC 定容有界无锁队列（命令受理、事务事件交付、高频采样缓冲） |
 | `mpsc_ring/` | `MpscRing` | 多生产者单消费者无锁环（多源事件/告警汇聚） |
 | `flight_recorder/` | `FlightRecorder` + 标准 MCAP v0 写入器 | **1 kHz RT 内存黑匣子**：双环原子翻转 + 后台低优先级异步落盘标准 `.mcap`（CRC32 完整校验，零第三方依赖，60 轴实测热路径 `heap_calls = 0`、P99 < 2 μs） |
-| `ulog/` | `ULOG_INFO` / `WARN` / `ERROR` 及限流宏 | 统一无锁异步日志，支持 RT 线程安全限流输出（256 B 消息槽） |
+| `ulog/` | `ULOG_INFO` / `WARN` / `ERROR` 及限流宏 | 统一无锁异步日志，支持 RT 线程安全限流输出（512 B 消息槽，正文最多 511 B） |
 | `rt_tune/` | `rt_tune.hpp` | Linux `SCHED_FIFO`、CPU 亲和绑定、`mlockall` 锁页，以及显式 opt-in 的 `/proc/sys/kernel/sched_rt_runtime_us` 查询/关闭/恢复接口 |
 | `rt_stats/` | `rt_stats.hpp` | 周期抖动与执行耗时在线统计（P50 / P99 / P99.9 / Max） |
 | `rt_filter/` | `rt_filter.hpp` | 实时一阶低通 / 速度微分等轻量数值滤波器 |

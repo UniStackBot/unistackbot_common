@@ -23,12 +23,11 @@ public:
 
 	[[nodiscard]] virtual ConfigureResult configure(const AlgorithmConfig & config) = 0;
 	[[nodiscard]] virtual ActivateResult activate(const ObservationView & initial) = 0;
-	[[nodiscard]] virtual Admission submit(const AlgorithmCommand & command,
-		const ObservationView & observation) = 0;
+	[[nodiscard]] virtual Admission submit(const AlgorithmCommand & command, const ObservationView & observation) = 0;
 	[[nodiscard]] virtual StepResult step(const CycleInput & input, CycleOutput & output) = 0;
 	[[nodiscard]] virtual DeactivateResult deactivate(const DeactivateRequest & request) = 0;
 };
 
-}  // namespace abi_v6
-}  // namespace unistackbot_algorithm
-#endif  // UNISTACKBOT_ALGORITHM__CONTROL__ALGORITHM_HPP_
+} // namespace abi_v6
+} // namespace unistackbot_algorithm
+#endif // UNISTACKBOT_ALGORITHM__CONTROL__ALGORITHM_HPP_

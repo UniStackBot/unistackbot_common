@@ -1,11 +1,16 @@
 #include "rt_stats.hpp"
+
 #include <cassert>
 #include <cmath>
 #include <cstdio>
-int main() {
+int main()
+{
 	unistackbot_common::RtStats stats(100);
 	assert(stats.snapshot().count == 0 && stats.snapshot().p99_ns == 0);
-	for (int i = 0; i < 99; ++i) stats.record(100);
+	for (int i = 0; i < 99; ++i)
+	{
+		stats.record(100);
+	}
 	stats.record(1000);
 	auto s = stats.snapshot();
 	assert(s.count == 100 && s.min_ns == 100 && s.max_ns == 1000);

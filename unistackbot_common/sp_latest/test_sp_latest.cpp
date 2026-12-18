@@ -13,9 +13,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
-#include <sys/prctl.h>
 #include <thread>
 #include <vector>
+
+#include <sys/prctl.h>
 
 namespace
 {
@@ -32,7 +33,7 @@ struct Payload
 };
 static_assert(std::is_trivially_copyable_v<Payload>, "test payload must be trivially copyable");
 
-constexpr uint64_t kWriterOps = 1000000;    // 写者压测次数 (全速, 远高于读者消费速度)
+constexpr uint64_t kWriterOps = 1000000; // 写者压测次数 (全速, 远高于读者消费速度)
 
 int g_failures = 0;
 
@@ -83,41 +84,43 @@ void stress_test()
 {
 	SpLatest<Payload> buf;
 	std::atomic<bool> writer_done{false};
-	std::atomic<uint64_t> dirty{0};     // 脏数据 (不一致快照) —— 硬失败
+	std::atomic<uint64_t> dirty{0}; // 脏数据 (不一致快照) —— 硬失败
 	std::atomic<uint64_t> reads{0};
-	std::atomic<uint64_t> misses{0};    // read=false (契约允许: 沿用旧值)
+	std::atomic<uint64_t> misses{0}; // read=false (契约允许: 沿用旧值)
 
-	std::thread writer([&]()
-	{
-		for (uint64_t i = 1; i <= kWriterOps; ++i)
+	std::thread writer(
+		[&]()
 		{
-			buf.publish(Payload{i, i, i, i});
-		}
-		writer_done.store(true, std::memory_order_release);
-	});
-
-	std::thread reader([&]()
-	{
-		Payload out;
-		uint64_t s = 0;
-		while (!writer_done.load(std::memory_order_acquire))
-		{
-			if (buf.read(out, s))
+			for (uint64_t i = 1; i <= kWriterOps; ++i)
 			{
-				reads.fetch_add(1, std::memory_order_relaxed);
-				// 脏数据 = 自校验负载不一致 或 seq 为奇(稳定态不该是奇)
-				// 注意: seq 每拍 +2, 与 stamp 不再相等, 不能拿 seq==stamp 当一致性判据
-				if (out.stamp != out.a || out.a != out.b || out.b != out.c || (s & 1u) != 0u)
+				buf.publish(Payload{i, i, i, i});
+			}
+			writer_done.store(true, std::memory_order_release);
+		});
+
+	std::thread reader(
+		[&]()
+		{
+			Payload out;
+			uint64_t s = 0;
+			while (!writer_done.load(std::memory_order_acquire))
+			{
+				if (buf.read(out, s))
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					reads.fetch_add(1, std::memory_order_relaxed);
+					// 脏数据 = 自校验负载不一致 或 seq 为奇(稳定态不该是奇)
+					// 注意: seq 每拍 +2, 与 stamp 不再相等, 不能拿 seq==stamp 当一致性判据
+					if (out.stamp != out.a || out.a != out.b || out.b != out.c || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
+				}
+				else
+				{
+					misses.fetch_add(1, std::memory_order_relaxed);
 				}
 			}
-			else
-			{
-				misses.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-	});
+		});
 
 	writer.join();
 	reader.join();
@@ -128,7 +131,8 @@ void stress_test()
 	const bool final_ok = buf.read(out, s) && out.stamp == kWriterOps;
 	check(final_ok, "stress: final snapshot is last publish");
 	check(dirty.load() == 0, "stress: zero dirty data");
-	std::printf("INFO: reads=%llu misses=%llu tears=%u (写 %llu 拍)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(misses.load()), buf.tears(),
+	std::printf(
+		"INFO: reads=%llu misses=%llu tears=%u (写 %llu 拍)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(misses.load()), buf.tears(),
 		static_cast<unsigned long long>(kWriterOps));
 }
 
@@ -147,55 +151,56 @@ void readlast_test()
 	std::atomic<uint64_t> reads{0};
 	std::atomic<uint64_t> nones{0};
 
-	std::thread writer([&]()
-	{
-		for (uint64_t i = 1; i <= 200000; ++i)
+	std::thread writer(
+		[&]()
 		{
-			buf.publish(Payload{i, i, i, i});
-			for (volatile int32_t spin = 0; spin < 3000; ++spin)
+			for (uint64_t i = 1; i <= 200000; ++i)
 			{
-				// busy 节流 ~5µs: 写窗口 ~1% 占空比, 读者重试路径可命中成功窗
+				buf.publish(Payload{i, i, i, i});
+				for (volatile int32_t spin = 0; spin < 3000; ++spin)
+				{
+					// busy 节流 ~5µs: 写窗口 ~1% 占空比, 读者重试路径可命中成功窗
+				}
 			}
-		}
-		writer_done.store(true, std::memory_order_release);
-	});
+			writer_done.store(true, std::memory_order_release);
+		});
 
-	std::thread reader([&]()
-	{
-		while (!writer_done.load(std::memory_order_acquire))
+	std::thread reader(
+		[&]()
 		{
-			Payload out;
-			uint64_t s = 0;
-			const auto kind = buf.readLastFrame(out, s);
-			if (kind == SpLatest<Payload>::FrameKind::kNone)
+			while (!writer_done.load(std::memory_order_acquire))
 			{
-				nones.fetch_add(1, std::memory_order_relaxed);
-				continue;
+				Payload out;
+				uint64_t s = 0;
+				const auto kind = buf.readLastFrame(out, s);
+				if (kind == SpLatest<Payload>::FrameKind::kNone)
+				{
+					nones.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
+				reads.fetch_add(1, std::memory_order_relaxed);
+				// ① 恒等负载 (撕裂即现形)
+				// ② 帧身份自洽: init 帧 (stamp=0) ↔ seq=2; 第 i 帧 (stamp=i) ↔ seq=2+2i
+				// ③ kind ↔ 帧号: stamp==0 → kInit, 否则 kLive
+				const bool identity = (s == 2 * out.stamp + 2);
+				const auto expect = (out.stamp == 0) ? SpLatest<Payload>::FrameKind::kInit : SpLatest<Payload>::FrameKind::kLive;
+				if (out.stamp != out.a || out.a != out.b || out.b != out.c || !identity || kind != expect)
+				{
+					dirty.fetch_add(1, std::memory_order_relaxed);
+				}
 			}
-			reads.fetch_add(1, std::memory_order_relaxed);
-			// ① 恒等负载 (撕裂即现形)
-			// ② 帧身份自洽: init 帧 (stamp=0) ↔ seq=2; 第 i 帧 (stamp=i) ↔ seq=2+2i
-			// ③ kind ↔ 帧号: stamp==0 → kInit, 否则 kLive
-			const bool identity = (s == 2 * out.stamp + 2);
-			const auto expect = (out.stamp == 0) ? SpLatest<Payload>::FrameKind::kInit
-			                                     : SpLatest<Payload>::FrameKind::kLive;
-			if (out.stamp != out.a || out.a != out.b || out.b != out.c || !identity || kind != expect)
-			{
-				dirty.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-	});
+		});
 
 	writer.join();
 	reader.join();
 
 	Payload out;
 	uint64_t s = 0;
-	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<Payload>::FrameKind::kLive
-		&& out.stamp == 200000;
+	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<Payload>::FrameKind::kLive && out.stamp == 200000;
 	check(final_ok, "readLastFrame: final frame reachable");
 	check(dirty.load() == 0, "readLastFrame: zero dirty (tear/identity/kind)");
-	std::printf("INFO: readLastFrame reads=%llu none=%llu tears=%u (写 200000 拍, 节流5µs)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears());
+	std::printf(
+		"INFO: readLastFrame reads=%llu none=%llu tears=%u (写 200000 拍, 节流5µs)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears());
 }
 
 // ---- readLastFrame 极限工况: 全速背靠背写者 + 4KB 大载荷 (用户验收要求, 2026-09-20) ----
@@ -208,7 +213,7 @@ constexpr uint64_t kFatStressOps = 200000;
 struct FatPayload
 {
 	uint64_t stamp{0};
-	std::array<uint64_t, 511> blob{};   // 8 + 511×8 = 4096 (64 倍数, 恰在 4096B 级)
+	std::array<uint64_t, 511> blob{}; // 8 + 511×8 = 4096 (64 倍数, 恰在 4096B 级)
 };
 static_assert(sizeof(FatPayload) == 4096, "FatPayload 须为 4096 (64 的倍数)");
 static_assert(std::is_trivially_copyable_v<FatPayload>, "FatPayload must be trivially copyable");
@@ -225,72 +230,73 @@ void readlast_fat_throttled()
 	std::atomic<uint64_t> reads{0};
 	std::atomic<uint64_t> nones{0};
 
-	std::thread writer([&]()
-	{
-		for (uint64_t i = 1; i <= 10000; ++i)
+	std::thread writer(
+		[&]()
 		{
-			FatPayload f;
-			f.stamp = i;
-			for (uint64_t & v : f.blob)
+			for (uint64_t i = 1; i <= 10000; ++i)
 			{
-				v = i;
-			}
-			buf.publish(f);
-			for (volatile int32_t spin = 0; spin < 900000; ++spin)
-			{
-				// busy 节流 ~1ms = 1kHz (volatile 防优化)
-			}
-		}
-		writer_done.store(true, std::memory_order_release);
-	});
-
-	std::thread reader([&]()
-	{
-		while (!writer_done.load(std::memory_order_acquire))
-		{
-			FatPayload out;
-			uint64_t s = 0;
-			const auto kind = buf.readLastFrame(out, s);
-			if (kind == SpLatest<FatPayload>::FrameKind::kNone)
-			{
-				nones.fetch_add(1, std::memory_order_relaxed);
-			}
-			else
-			{
-				reads.fetch_add(1, std::memory_order_relaxed);
-				bool ok = (s == 2 * out.stamp + 2);
-				for (uint64_t v : out.blob)
+				FatPayload f;
+				f.stamp = i;
+				for (uint64_t & v : f.blob)
 				{
-					if (v != out.stamp)
+					v = i;
+				}
+				buf.publish(f);
+				for (volatile int32_t spin = 0; spin < 900000; ++spin)
+				{
+					// busy 节流 ~1ms = 1kHz (volatile 防优化)
+				}
+			}
+			writer_done.store(true, std::memory_order_release);
+		});
+
+	std::thread reader(
+		[&]()
+		{
+			while (!writer_done.load(std::memory_order_acquire))
+			{
+				FatPayload out;
+				uint64_t s = 0;
+				const auto kind = buf.readLastFrame(out, s);
+				if (kind == SpLatest<FatPayload>::FrameKind::kNone)
+				{
+					nones.fetch_add(1, std::memory_order_relaxed);
+				}
+				else
+				{
+					reads.fetch_add(1, std::memory_order_relaxed);
+					bool ok = (s == 2 * out.stamp + 2);
+					for (uint64_t v : out.blob)
 					{
-						ok = false;
-						break;
+						if (v != out.stamp)
+						{
+							ok = false;
+							break;
+						}
+					}
+					const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit : SpLatest<FatPayload>::FrameKind::kLive;
+					if (!ok || kind != expect)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
 					}
 				}
-				const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit
-				                                     : SpLatest<FatPayload>::FrameKind::kLive;
-				if (!ok || kind != expect)
+				for (volatile int32_t spin = 0; spin < 900000; ++spin)
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					// 收帧侧同样 1ms 节拍 (双向 1kHz 同频)
 				}
 			}
-			for (volatile int32_t spin = 0; spin < 900000; ++spin)
-			{
-				// 收帧侧同样 1ms 节拍 (双向 1kHz 同频)
-			}
-		}
-	});
+		});
 
 	writer.join();
 	reader.join();
 
 	FatPayload out;
 	uint64_t s = 0;
-	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive
-		&& out.stamp == 10000;
+	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive && out.stamp == 10000;
 	check(final_ok, "fat-1kHz: final frame reachable");
 	check(dirty.load() == 0, "fat-1kHz: zero dirty @4096B 双向1kHz真实频率");
-	std::printf("INFO: fat-1kHz reads=%llu none=%llu tears=%u (双向 10000 拍 @1kHz, 载荷 %zuB)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears(),
+	std::printf(
+		"INFO: fat-1kHz reads=%llu none=%llu tears=%u (双向 10000 拍 @1kHz, 载荷 %zuB)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears(),
 		sizeof(FatPayload));
 }
 
@@ -308,72 +314,72 @@ void readlast_fat_collide()
 	std::atomic<uint64_t> reads{0};
 	std::atomic<uint64_t> nones{0};
 
-	std::thread writer([&]()
-	{
-		for (uint64_t i = 1; i <= 10000; ++i)
+	std::thread writer(
+		[&]()
 		{
-			FatPayload f;
-			f.stamp = i;
-			for (uint64_t & v : f.blob)
+			for (uint64_t i = 1; i <= 10000; ++i)
 			{
-				v = i;
+				FatPayload f;
+				f.stamp = i;
+				for (uint64_t & v : f.blob)
+				{
+					v = i;
+				}
+				buf.publish(f);
+				for (volatile int32_t spin = 0; spin < 900000; ++spin)
+				{
+					// busy 节流 ~1ms = 1kHz
+				}
 			}
-			buf.publish(f);
-			for (volatile int32_t spin = 0; spin < 900000; ++spin)
-			{
-				// busy 节流 ~1ms = 1kHz
-			}
-		}
-		writer_done.store(true, std::memory_order_release);
-	});
+			writer_done.store(true, std::memory_order_release);
+		});
 
-	std::vector<double> lat_us;   // 每次调用耗时 (测试程序, 堆上统计无妨)
+	std::vector<double> lat_us; // 每次调用耗时 (测试程序, 堆上统计无妨)
 	lat_us.reserve(11000);
 
-	std::thread reader([&]()
-	{
-		while (!writer_done.load(std::memory_order_acquire))
+	std::thread reader(
+		[&]()
 		{
-			FatPayload out;
-			uint64_t s = 0;
-			timespec t0{};
-			clock_gettime(CLOCK_MONOTONIC, &t0);
-			const auto kind = buf.readLastFrame(out, s);
-			timespec t1{};
-			clock_gettime(CLOCK_MONOTONIC, &t1);
-			const double us = static_cast<double>(t1.tv_sec - t0.tv_sec) * 1.0e6
-				+ static_cast<double>(t1.tv_nsec - t0.tv_nsec) / 1.0e3;
-			lat_us.push_back(us);
+			while (!writer_done.load(std::memory_order_acquire))
+			{
+				FatPayload out;
+				uint64_t s = 0;
+				timespec t0{};
+				clock_gettime(CLOCK_MONOTONIC, &t0);
+				const auto kind = buf.readLastFrame(out, s);
+				timespec t1{};
+				clock_gettime(CLOCK_MONOTONIC, &t1);
+				const double us = static_cast<double>(t1.tv_sec - t0.tv_sec) * 1.0e6 + static_cast<double>(t1.tv_nsec - t0.tv_nsec) / 1.0e3;
+				lat_us.push_back(us);
 
-			if (kind == SpLatest<FatPayload>::FrameKind::kNone)
-			{
-				nones.fetch_add(1, std::memory_order_relaxed);
-			}
-			else
-			{
-				reads.fetch_add(1, std::memory_order_relaxed);
-				bool ok = (s == 2 * out.stamp + 2);
-				for (uint64_t v : out.blob)
+				if (kind == SpLatest<FatPayload>::FrameKind::kNone)
 				{
-					if (v != out.stamp)
+					nones.fetch_add(1, std::memory_order_relaxed);
+				}
+				else
+				{
+					reads.fetch_add(1, std::memory_order_relaxed);
+					bool ok = (s == 2 * out.stamp + 2);
+					for (uint64_t v : out.blob)
 					{
-						ok = false;
-						break;
+						if (v != out.stamp)
+						{
+							ok = false;
+							break;
+						}
+					}
+					const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit : SpLatest<FatPayload>::FrameKind::kLive;
+					if (!ok || kind != expect)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
 					}
 				}
-				const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit
-				                                     : SpLatest<FatPayload>::FrameKind::kLive;
-				if (!ok || kind != expect)
+				for (volatile int32_t spin = 0; spin < 900000; ++spin)
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					// 读者同 1kHz 节拍 (与写者同时启动)
 				}
 			}
-			for (volatile int32_t spin = 0; spin < 900000; ++spin)
-			{
-				// 读者同 1kHz 节拍 (与写者同时启动)
-			}
-		}
-	});
+		});
 
 	writer.join();
 	reader.join();
@@ -381,16 +387,23 @@ void readlast_fat_collide()
 	std::sort(lat_us.begin(), lat_us.end());
 	const auto pct = [&](double p) -> double
 	{
-		return lat_us.empty() ? 0.0 : lat_us[static_cast<size_t>(p * static_cast<double>(lat_us.size() - 1))];
+		if (lat_us.empty())
+		{
+			return 0.0;
+		}
+		else
+		{
+			return lat_us[static_cast<size_t>(p * static_cast<double>(lat_us.size() - 1))];
+		}
 	};
 
 	FatPayload out;
 	uint64_t s = 0;
-	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive
-		&& out.stamp == 10000;
+	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive && out.stamp == 10000;
 	check(final_ok, "collide: final frame reachable");
 	check(dirty.load() == 0, "collide: zero dirty @必撞工况 (每拍撞写窗)");
-	std::printf("INFO: collide reads=%llu none=%llu | readLastFrame 耗时 µs: p50=%.2f p99=%.2f max=%.2f (n=%zu)\n", static_cast<unsigned long long>(reads.load()),
+	std::printf(
+		"INFO: collide reads=%llu none=%llu | readLastFrame 耗时 µs: p50=%.2f p99=%.2f max=%.2f (n=%zu)\n", static_cast<unsigned long long>(reads.load()),
 		static_cast<unsigned long long>(nones.load()), pct(0.50), pct(0.99), lat_us.empty() ? 0.0 : lat_us.back(), lat_us.size());
 }
 
@@ -404,88 +417,92 @@ void readlast_stress_fat()
 	std::atomic<uint64_t> reads{0};
 	std::atomic<uint64_t> nones{0};
 
-	std::thread writer([&]()
-	{
-		for (uint64_t i = 1; i <= kFatStressOps; ++i)
+	std::thread writer(
+		[&]()
 		{
-			FatPayload f;
-			f.stamp = i;
-			for (uint64_t & v : f.blob)
+			for (uint64_t i = 1; i <= kFatStressOps; ++i)
 			{
-				v = i;
+				FatPayload f;
+				f.stamp = i;
+				for (uint64_t & v : f.blob)
+				{
+					v = i;
+				}
+				buf.publish(f);
 			}
-			buf.publish(f);
-		}
-		writer_done.store(true, std::memory_order_release);
-	});
+			writer_done.store(true, std::memory_order_release);
+		});
 
-	std::thread reader([&]()
-	{
-		uint64_t previous = 0;
-		while (!writer_done.load(std::memory_order_acquire))
+	std::thread reader(
+		[&]()
 		{
-			FatPayload out;
-			uint64_t s = 0;
-			const auto hint = buf.seq();
-			const auto kind = buf.readLastFrame(out, s);
-			if (kind == SpLatest<FatPayload>::FrameKind::kNone)
+			uint64_t previous = 0;
+			while (!writer_done.load(std::memory_order_acquire))
 			{
-				nones.fetch_add(1, std::memory_order_relaxed);
-				continue;
-			}
-			reads.fetch_add(1, std::memory_order_relaxed);
-			bool ok = (s == 2 * out.stamp + 2);
-			if (s < previous || s < hint) ok = false;
-			previous = s;
-			for (uint64_t v : out.blob)
-			{
-				if (v != out.stamp)
+				FatPayload out;
+				uint64_t s = 0;
+				const auto hint = buf.seq();
+				const auto kind = buf.readLastFrame(out, s);
+				if (kind == SpLatest<FatPayload>::FrameKind::kNone)
+				{
+					nones.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
+				reads.fetch_add(1, std::memory_order_relaxed);
+				bool ok = (s == 2 * out.stamp + 2);
+				if (s < previous || s < hint)
 				{
 					ok = false;
-					break;
+				}
+				previous = s;
+				for (uint64_t v : out.blob)
+				{
+					if (v != out.stamp)
+					{
+						ok = false;
+						break;
+					}
+				}
+				const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit : SpLatest<FatPayload>::FrameKind::kLive;
+				if (!ok || kind != expect)
+				{
+					dirty.fetch_add(1, std::memory_order_relaxed);
 				}
 			}
-			const auto expect = (out.stamp == 0) ? SpLatest<FatPayload>::FrameKind::kInit
-			                                     : SpLatest<FatPayload>::FrameKind::kLive;
-			if (!ok || kind != expect)
-			{
-				dirty.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-	});
+		});
 
 	writer.join();
 	reader.join();
 
 	FatPayload out;
 	uint64_t s = 0;
-	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive
-		&& out.stamp == kFatStressOps;
+	const bool final_ok = buf.readLastFrame(out, s) == SpLatest<FatPayload>::FrameKind::kLive && out.stamp == kFatStressOps;
 	check(final_ok, "fat-stress: final frame reachable after writer stops");
 	check(dirty.load() == 0, "fat-stress: zero dirty @4KB full-speed writer (必撞场景)");
 	check(nones.load() == 0 && buf.tears() == 0, "fat-stress: no misses or tears after init");
-	std::printf("INFO: fat-stress reads=%llu none=%llu tears=%u (写 %llu 拍全速, 载荷 %zuB)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears(),
+	std::printf(
+		"INFO: fat-stress reads=%llu none=%llu tears=%u (写 %llu 拍全速, 载荷 %zuB)\n", static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(nones.load()), buf.tears(),
 		static_cast<unsigned long long>(kFatStressOps), sizeof(FatPayload));
 }
 
 // ---- 双通道全双工测试: 模拟真实工况 (主站 ↔ CM, 两侧等速 1kHz, 各持一个 buf) ----
 
-struct BusCmd    // CM → 主站: 控制值通道 (自校验负载)
+struct BusCmd // CM → 主站: 控制值通道 (自校验负载)
 {
 	uint64_t stamp{0};
-	std::array<uint64_t, 16> joints{};   // 全部 == stamp, 模拟 16 关节命令
+	std::array<uint64_t, 16> joints{}; // 全部 == stamp, 模拟 16 关节命令
 };
 
-struct BusState  // 主站 → CM: 反馈值通道 (含 cmd 回显, 闭环完整性校验)
+struct BusState // 主站 → CM: 反馈值通道 (含 cmd 回显, 闭环完整性校验)
 {
 	uint64_t stamp{0};
-	uint64_t echo_cmd{0};                // 主站最近见到的 cmd.stamp —— 回程探针
-	std::array<uint64_t, 16> joints{};   // 全部 == stamp, 模拟 16 关节测量
+	uint64_t echo_cmd{0};              // 主站最近见到的 cmd.stamp —— 回程探针
+	std::array<uint64_t, 16> joints{}; // 全部 == stamp, 模拟 16 关节测量
 };
 
-constexpr int kDuplexHz = 1000;                // 两侧同速 1kHz (真实总线节拍)
-constexpr int kDuplexCycles = 100000;          // 10 万拍 ≈ 100s (日常回归); 100 万拍 ≈ 17min 长跑 soak 按需改
-constexpr uint64_t kRoundTripTolerance = 100;  // 收尾回显容差 (拍, 吸收起停抖动, 0.1%)
+constexpr int kDuplexHz = 1000;               // 两侧同速 1kHz (真实总线节拍)
+constexpr int kDuplexCycles = 100000;         // 10 万拍 ≈ 100s (日常回归); 100 万拍 ≈ 17min 长跑 soak 按需改
+constexpr uint64_t kRoundTripTolerance = 100; // 收尾回显容差 (拍, 吸收起停抖动, 0.1%)
 
 bool consistent(const BusCmd & c)
 {
@@ -513,74 +530,76 @@ bool consistent(const BusState & s)
 
 void duplex_test()
 {
-	SpLatest<BusCmd> cmd_ex;      // CM 写 / 主站读
-	SpLatest<BusState> state_ex;  // 主站写 / CM 读
+	SpLatest<BusCmd> cmd_ex;     // CM 写 / 主站读
+	SpLatest<BusState> state_ex; // 主站写 / CM 读
 
 	std::atomic<uint64_t> dirty{0};
 	std::atomic<uint64_t> cm_reads{0};
 	std::atomic<uint64_t> master_reads{0};
 
 	// CM 线程: 写控制 → 读反馈 (与真实 ros2_control 周期同构)
-	std::thread cm([&]()
-	{
-		prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);   // 收紧定时器松弛 (默认 50µs slack 毁节拍)
-		auto next = std::chrono::steady_clock::now();
-		for (int i = 1; i <= kDuplexCycles; ++i)
+	std::thread cm(
+		[&]()
 		{
-			next += std::chrono::milliseconds(1000 / kDuplexHz);
-			BusCmd c;
-			c.stamp = i;
-			for (uint64_t & j : c.joints)
+			prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); // 收紧定时器松弛 (默认 50µs slack 毁节拍)
+			auto next = std::chrono::steady_clock::now();
+			for (int i = 1; i <= kDuplexCycles; ++i)
 			{
-				j = i;
-			}
-			cmd_ex.publish(c);
-
-			BusState st;
-			uint64_t s = 0;
-			if (state_ex.read(st, s))
-			{
-				cm_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(st) || (s & 1u) != 0u)
+				next += std::chrono::milliseconds(1000 / kDuplexHz);
+				BusCmd c;
+				c.stamp = i;
+				for (uint64_t & j : c.joints)
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					j = i;
 				}
+				cmd_ex.publish(c);
+
+				BusState st;
+				uint64_t s = 0;
+				if (state_ex.read(st, s))
+				{
+					cm_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(st) || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
+				}
+				std::this_thread::sleep_until(next);
 			}
-			std::this_thread::sleep_until(next);
-		}
-	});
+		});
 
 	// 主站线程: 读控制 → 发反馈 (回显最近命令 = 闭环探针)
-	std::thread master([&]()
-	{
-		prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);   // 收紧定时器松弛
-		auto next = std::chrono::steady_clock::now();
-		uint64_t last_cmd = 0;
-		for (int i = 1; i <= kDuplexCycles; ++i)
+	std::thread master(
+		[&]()
 		{
-			next += std::chrono::milliseconds(1000 / kDuplexHz);
-			BusCmd c;
-			uint64_t s = 0;
-			if (cmd_ex.read(c, s))
+			prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); // 收紧定时器松弛
+			auto next = std::chrono::steady_clock::now();
+			uint64_t last_cmd = 0;
+			for (int i = 1; i <= kDuplexCycles; ++i)
 			{
-				master_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(c) || (s & 1u) != 0u)
+				next += std::chrono::milliseconds(1000 / kDuplexHz);
+				BusCmd c;
+				uint64_t s = 0;
+				if (cmd_ex.read(c, s))
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					master_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(c) || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
+					last_cmd = c.stamp;
 				}
-				last_cmd = c.stamp;
+				BusState st;
+				st.stamp = i;
+				st.echo_cmd = last_cmd;
+				for (uint64_t & j : st.joints)
+				{
+					j = i;
+				}
+				state_ex.publish(st);
+				std::this_thread::sleep_until(next);
 			}
-			BusState st;
-			st.stamp = i;
-			st.echo_cmd = last_cmd;
-			for (uint64_t & j : st.joints)
-			{
-				j = i;
-			}
-			state_ex.publish(st);
-			std::this_thread::sleep_until(next);
-		}
-	});
+		});
 
 	cm.join();
 	master.join();
@@ -591,8 +610,9 @@ void duplex_test()
 	const bool rt = state_ex.read(fin, fs) && fin.echo_cmd + kRoundTripTolerance >= kDuplexCycles;
 	check(rt, "duplex: cmd round-trip intact (echo ~= N)");
 	check(dirty.load() == 0, "duplex: zero dirty data @1kHz equal-rate x100k");
-	std::printf("INFO: cm_reads=%llu master_reads=%llu tears(cmd/state)=%u/%u\n", static_cast<unsigned long long>(cm_reads.load()), static_cast<unsigned long long>(master_reads.load()),
-		cmd_ex.tears(), state_ex.tears());
+	std::printf(
+		"INFO: cm_reads=%llu master_reads=%llu tears(cmd/state)=%u/%u\n", static_cast<unsigned long long>(cm_reads.load()), static_cast<unsigned long long>(master_reads.load()), cmd_ex.tears(),
+		state_ex.tears());
 }
 
 // ---- 64 关节大载荷 soak: 1M 拍对称全双工 (64 = 框架契约上界 kMaxJoints, 载荷 ~528B) ----
@@ -603,7 +623,7 @@ constexpr uint64_t kBigCycles = 1000000; // 每侧 1M 拍
 struct BusCmdBig
 {
 	uint64_t stamp{0};
-	std::array<uint64_t, kBigJoints> joints{};   // 载荷 ~520B, 跨多条缓存行
+	std::array<uint64_t, kBigJoints> joints{}; // 载荷 ~520B, 跨多条缓存行
 };
 
 struct BusStateBig
@@ -613,8 +633,7 @@ struct BusStateBig
 	std::array<uint64_t, kBigJoints> joints{};
 };
 
-template <size_t N>
-bool all_match(uint64_t stamp, const std::array<uint64_t, N> & joints)
+template <size_t N> bool all_match(uint64_t stamp, const std::array<uint64_t, N> & joints)
 {
 	for (uint64_t j : joints)
 	{
@@ -638,71 +657,73 @@ bool consistent(const BusStateBig & s)
 
 void duplex_test_big()
 {
-	SpLatest<BusCmdBig> cmd_ex;      // CM 写 / 主站读
-	SpLatest<BusStateBig> state_ex;  // 主站写 / CM 读
+	SpLatest<BusCmdBig> cmd_ex;     // CM 写 / 主站读
+	SpLatest<BusStateBig> state_ex; // 主站写 / CM 读
 
 	std::atomic<uint64_t> dirty{0};
 	std::atomic<uint64_t> cm_reads{0};
 	std::atomic<uint64_t> master_reads{0};
 
 	// 对称无间隔轰击: 两线程每拍做完全相同的 publish+read —— 构造上保证"同速、读写相当"
-	std::thread cm([&]()
-	{
-		for (uint64_t i = 1; i <= kBigCycles; ++i)
+	std::thread cm(
+		[&]()
 		{
-			BusCmdBig c;
-			c.stamp = i;
-			for (uint64_t & j : c.joints)
+			for (uint64_t i = 1; i <= kBigCycles; ++i)
 			{
-				j = i;
-			}
-			cmd_ex.publish(c);
-
-			BusStateBig st;
-			uint64_t s = 0;
-			if (state_ex.read(st, s))
-			{
-				cm_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(st) || (s & 1u) != 0u)
+				BusCmdBig c;
+				c.stamp = i;
+				for (uint64_t & j : c.joints)
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					j = i;
+				}
+				cmd_ex.publish(c);
+
+				BusStateBig st;
+				uint64_t s = 0;
+				if (state_ex.read(st, s))
+				{
+					cm_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(st) || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
 				}
 			}
-		}
-	});
+		});
 
-	std::thread master([&]()
-	{
-		uint64_t i = 0;
-		uint64_t last_cmd = 0;
-		uint64_t guard = 0;
-		// 终止条件 = 读到最终命令 (而非固定迭代数): 调度器亏待一侧时仍保证闭环完整,
-		// 回显断言因此度量原语而非调度公平性 (踩坑: 固定迭代数版曾因线程推进不均误报)
-		while (last_cmd < kBigCycles && guard < kBigCycles * 4)
+	std::thread master(
+		[&]()
 		{
-			++guard;
-			++i;
-			BusCmdBig c;
-			uint64_t s = 0;
-			if (cmd_ex.read(c, s))
+			uint64_t i = 0;
+			uint64_t last_cmd = 0;
+			uint64_t guard = 0;
+			// 终止条件 = 读到最终命令 (而非固定迭代数): 调度器亏待一侧时仍保证闭环完整,
+			// 回显断言因此度量原语而非调度公平性 (踩坑: 固定迭代数版曾因线程推进不均误报)
+			while (last_cmd < kBigCycles && guard < kBigCycles * 4)
 			{
-				master_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(c) || (s & 1u) != 0u)
+				++guard;
+				++i;
+				BusCmdBig c;
+				uint64_t s = 0;
+				if (cmd_ex.read(c, s))
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					master_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(c) || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
+					last_cmd = c.stamp;
 				}
-				last_cmd = c.stamp;
+				BusStateBig st;
+				st.stamp = i;
+				st.echo_cmd = last_cmd;
+				for (uint64_t & j : st.joints)
+				{
+					j = i;
+				}
+				state_ex.publish(st);
 			}
-			BusStateBig st;
-			st.stamp = i;
-			st.echo_cmd = last_cmd;
-			for (uint64_t & j : st.joints)
-			{
-				j = i;
-			}
-			state_ex.publish(st);
-		}
-	});
+		});
 
 	cm.join();
 	master.join();
@@ -712,39 +733,40 @@ void duplex_test_big()
 	const bool rt = state_ex.read(fin, fs) && fin.echo_cmd == kBigCycles;
 	check(rt, "big: cmd round-trip complete (echo == N, 64 joints x1M)");
 	check(dirty.load() == 0, "big: zero dirty data (528B payload)");
-	std::printf("INFO: payload=%zuB cm_reads=%llu master_reads=%llu tears(cmd/state)=%u/%u\n", sizeof(BusStateBig), static_cast<unsigned long long>(cm_reads.load()),
+	std::printf(
+		"INFO: payload=%zuB cm_reads=%llu master_reads=%llu tears(cmd/state)=%u/%u\n", sizeof(BusStateBig), static_cast<unsigned long long>(cm_reads.load()),
 		static_cast<unsigned long long>(master_reads.load()), cmd_ex.tears(), state_ex.tears());
 }
 
 // ---- 电机域结构测试: 32 电机真实契约 (控制 MIT 五元组 / 反馈含温度与故障域) ----
 
-struct MotorCmd    // 单电机控制: MIT 模式五元组
+struct MotorCmd // 单电机控制: MIT 模式五元组
 {
-	double pos{0.0};    // 目标位置 (rad)
-	double vel{0.0};    // 目标速度 (rad/s)
-	double tff{0.0};    // 前馈力矩 (N·m)
-	double kp{0.0};     // 位置增益
-	double kd{0.0};     // 速度增益
+	double pos{0.0}; // 目标位置 (rad)
+	double vel{0.0}; // 目标速度 (rad/s)
+	double tff{0.0}; // 前馈力矩 (N·m)
+	double kp{0.0};  // 位置增益
+	double kd{0.0};  // 速度增益
 };
 
-struct MotorState   // 单电机反馈: 运动量 + 热量 + 故障域
+struct MotorState // 单电机反馈: 运动量 + 热量 + 故障域
 {
-	double pos{0.0};         // 实测位置 (rad)
-	double vel{0.0};         // 实测速度 (rad/s)
-	double tff{0.0};         // 实测力矩 (N·m)
-	float mos_temp{0.0f};    // MOS 温度 (℃)
-	float rin_temp{0.0f};    // 绕组温度 (℃)
-	uint32_t error_code{0};  // 驱动器故障码 (0 = 正常)
-	uint32_t status{0};      // 驱动器状态字
+	double pos{0.0};        // 实测位置 (rad)
+	double vel{0.0};        // 实测速度 (rad/s)
+	double tff{0.0};        // 实测力矩 (N·m)
+	float mos_temp{0.0f};   // MOS 温度 (℃)
+	float rin_temp{0.0f};   // 绕组温度 (℃)
+	uint32_t error_code{0}; // 驱动器故障码 (0 = 正常)
+	uint32_t status{0};     // 驱动器状态字
 };
 
-struct BusCmd32     // CM → 主站: 32 电机控制帧
+struct BusCmd32 // CM → 主站: 32 电机控制帧
 {
 	uint64_t stamp{0};
 	std::array<MotorCmd, 32> motors{};
 };
 
-struct BusState32   // 主站 → CM: 32 电机反馈帧
+struct BusState32 // 主站 → CM: 32 电机反馈帧
 {
 	uint64_t stamp{0};
 	uint64_t echo_cmd{0};
@@ -754,8 +776,8 @@ struct BusState32   // 主站 → CM: 32 电机反馈帧
 static_assert(std::is_trivially_copyable_v<BusCmd32>, "BusCmd32 must be trivially copyable");
 static_assert(std::is_trivially_copyable_v<BusState32>, "BusState32 must be trivially copyable");
 
-constexpr int kMotorHz = 1000;          // 两侧等速 1kHz (真实总线节拍)
-constexpr int kMotorCycles = 100000;    // 10 万拍 ≈ 100s (日常回归); 100 万拍长跑按需改
+constexpr int kMotorHz = 1000;       // 两侧等速 1kHz (真实总线节拍)
+constexpr int kMotorCycles = 100000; // 10 万拍 ≈ 100s (日常回归); 100 万拍长跑按需改
 
 // 确定性生成器: 双方对同一 (stamp, index) 必算出位级相同的值 —— 一致性校验的基准
 double gen_pos(uint64_t s, size_t i)
@@ -785,17 +807,17 @@ double gen_kd(uint64_t s)
 
 float gen_mos(uint64_t s, size_t i)
 {
-	return 40.0f + static_cast<float>((s + i) % 300) * 0.1f;   // 40~70 ℃
+	return 40.0f + static_cast<float>((s + i) % 300) * 0.1f; // 40~70 ℃
 }
 
 float gen_rin(uint64_t s, size_t i)
 {
-	return 45.0f + static_cast<float>((s * 2 + i) % 500) * 0.1f;   // 45~95 ℃
+	return 45.0f + static_cast<float>((s * 2 + i) % 500) * 0.1f; // 45~95 ℃
 }
 
 uint32_t gen_err(uint64_t s, size_t i)
 {
-	return static_cast<uint32_t>((s + i) % 7);   // 0 = 正常, 其余故障码轮转
+	return static_cast<uint32_t>((s + i) % 7); // 0 = 正常, 其余故障码轮转
 }
 
 uint32_t gen_status(uint64_t s)
@@ -863,8 +885,8 @@ bool consistent(const BusState32 & st)
 
 void duplex_test_motors()
 {
-	SpLatest<BusCmd32> cmd_ex;      // CM 写 / 主站读
-	SpLatest<BusState32> state_ex;  // 主站写 / CM 读
+	SpLatest<BusCmd32> cmd_ex;     // CM 写 / 主站读
+	SpLatest<BusState32> state_ex; // 主站写 / CM 读
 
 	std::atomic<uint64_t> dirty{0};
 	std::atomic<uint64_t> cm_reads{0};
@@ -873,68 +895,70 @@ void duplex_test_motors()
 	std::atomic<float> max_rin{0.0f};
 
 	// CM 线程: 写 32 电机控制 → 读 32 电机反馈 (含温度监控)
-	std::thread cm([&]()
-	{
-		prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);   // 收紧定时器松弛
-		auto next = std::chrono::steady_clock::now();
-		for (int i = 1; i <= kMotorCycles; ++i)
+	std::thread cm(
+		[&]()
 		{
-			next += std::chrono::milliseconds(1000 / kMotorHz);
-			BusCmd32 c;
-			fill_cmd(c, static_cast<uint64_t>(i));
-			cmd_ex.publish(c);
-
-			BusState32 st;
-			uint64_t s = 0;
-			if (state_ex.read(st, s))
+			prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); // 收紧定时器松弛
+			auto next = std::chrono::steady_clock::now();
+			for (int i = 1; i <= kMotorCycles; ++i)
 			{
-				cm_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(st) || (s & 1u) != 0u)
+				next += std::chrono::milliseconds(1000 / kMotorHz);
+				BusCmd32 c;
+				fill_cmd(c, static_cast<uint64_t>(i));
+				cmd_ex.publish(c);
+
+				BusState32 st;
+				uint64_t s = 0;
+				if (state_ex.read(st, s))
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
-				}
-				for (const MotorState & m : st.motors)   // 温度巡检 (域语义, 非 int 一致性)
-				{
-					if (m.mos_temp > max_mos.load(std::memory_order_relaxed))
+					cm_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(st) || (s & 1u) != 0u)
 					{
-						max_mos.store(m.mos_temp, std::memory_order_relaxed);
+						dirty.fetch_add(1, std::memory_order_relaxed);
 					}
-					if (m.rin_temp > max_rin.load(std::memory_order_relaxed))
+					for (const MotorState & m : st.motors) // 温度巡检 (域语义, 非 int 一致性)
 					{
-						max_rin.store(m.rin_temp, std::memory_order_relaxed);
+						if (m.mos_temp > max_mos.load(std::memory_order_relaxed))
+						{
+							max_mos.store(m.mos_temp, std::memory_order_relaxed);
+						}
+						if (m.rin_temp > max_rin.load(std::memory_order_relaxed))
+						{
+							max_rin.store(m.rin_temp, std::memory_order_relaxed);
+						}
 					}
 				}
+				std::this_thread::sleep_until(next);
 			}
-			std::this_thread::sleep_until(next);
-		}
-	});
+		});
 
 	// 主站线程: 读 32 电机控制 → 发 32 电机反馈 (回显命令号)
-	std::thread master([&]()
-	{
-		prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);   // 收紧定时器松弛
-		auto next = std::chrono::steady_clock::now();
-		uint64_t last_cmd = 0;
-		for (int i = 1; i <= kMotorCycles; ++i)
+	std::thread master(
+		[&]()
 		{
-			next += std::chrono::milliseconds(1000 / kMotorHz);
-			BusCmd32 c;
-			uint64_t s = 0;
-			if (cmd_ex.read(c, s))
+			prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); // 收紧定时器松弛
+			auto next = std::chrono::steady_clock::now();
+			uint64_t last_cmd = 0;
+			for (int i = 1; i <= kMotorCycles; ++i)
 			{
-				master_reads.fetch_add(1, std::memory_order_relaxed);
-				if (!consistent(c) || (s & 1u) != 0u)
+				next += std::chrono::milliseconds(1000 / kMotorHz);
+				BusCmd32 c;
+				uint64_t s = 0;
+				if (cmd_ex.read(c, s))
 				{
-					dirty.fetch_add(1, std::memory_order_relaxed);
+					master_reads.fetch_add(1, std::memory_order_relaxed);
+					if (!consistent(c) || (s & 1u) != 0u)
+					{
+						dirty.fetch_add(1, std::memory_order_relaxed);
+					}
+					last_cmd = c.stamp;
 				}
-				last_cmd = c.stamp;
+				BusState32 st;
+				fill_state(st, static_cast<uint64_t>(i), last_cmd);
+				state_ex.publish(st);
+				std::this_thread::sleep_until(next);
 			}
-			BusState32 st;
-			fill_state(st, static_cast<uint64_t>(i), last_cmd);
-			state_ex.publish(st);
-			std::this_thread::sleep_until(next);
-		}
-	});
+		});
 
 	cm.join();
 	master.join();
@@ -944,13 +968,14 @@ void duplex_test_motors()
 	const bool rt = state_ex.read(fin, fs) && fin.echo_cmd + kRoundTripTolerance >= kMotorCycles;
 	check(rt, "motors: cmd round-trip intact (32 motors, x100k @1kHz)");
 	check(dirty.load() == 0, "motors: zero dirty data (MIT cmd + temp/err state)");
-	std::printf("INFO: payload cmd=%zuB state=%zuB cm_reads=%llu master_reads=%llu tears=%u/%u | "
+	std::printf(
+		"INFO: payload cmd=%zuB state=%zuB cm_reads=%llu master_reads=%llu tears=%u/%u | "
 		"域数据抽检: max_mos=%.1f℃ max_rin=%.1f℃ motor0: err=%u status=0x%X\n",
 		sizeof(BusCmd32), sizeof(BusState32), static_cast<unsigned long long>(cm_reads.load()), static_cast<unsigned long long>(master_reads.load()), cmd_ex.tears(), state_ex.tears(),
 		static_cast<double>(max_mos.load()), static_cast<double>(max_rin.load()), fin.motors[0].error_code, fin.motors[0].status);
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {

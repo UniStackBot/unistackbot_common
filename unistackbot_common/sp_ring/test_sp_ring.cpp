@@ -15,7 +15,7 @@ namespace
 
 using unistackbot_common::SpscRing;
 
-constexpr uint64_t kStressItems = 1000000;   // 并发压测条数 (容量 16, 游标回绕数万次)
+constexpr uint64_t kStressItems = 1000000; // 并发压测条数 (容量 16, 游标回绕数万次)
 
 int g_failures = 0;
 
@@ -70,50 +70,52 @@ void stress_test()
 {
 	SpscRing<uint64_t, 16> ring;
 	std::atomic<bool> producer_done{false};
-	std::atomic<uint64_t> lost{0};      // 乱序/重复/丢失 —— 硬失败
+	std::atomic<uint64_t> lost{0}; // 乱序/重复/丢失 —— 硬失败
 	std::atomic<uint64_t> received{0};
 	std::atomic<uint64_t> empty_hits{0};   // 消费者扑空次数 (生产者慢于消费者的正常现象)
 	std::atomic<uint64_t> full_retries{0}; // 生产者遇满重试次数 (消费者慢于生产者的正常现象)
 
 	// 生产者: 推 1..kStressItems, 满则忙等重试 (不丢 —— 这是"事件通道"语义)
-	std::thread producer([&]()
-	{
-		for (uint64_t i = 1; i <= kStressItems;)
+	std::thread producer(
+		[&]()
 		{
-			if (ring.push(i))
+			for (uint64_t i = 1; i <= kStressItems;)
 			{
-				++i;
+				if (ring.push(i))
+				{
+					++i;
+				}
+				else
+				{
+					full_retries.fetch_add(1, std::memory_order_relaxed);
+				}
 			}
-			else
-			{
-				full_retries.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-		producer_done.store(true, std::memory_order_release);
-	});
+			producer_done.store(true, std::memory_order_release);
+		});
 
 	// 消费者: 收满 kStressItems 条, 校验严格递增 +1 (不丢不重不乱序)
-	std::thread consumer([&]()
-	{
-		uint64_t expect = 1;
-		uint64_t v = 0;
-		while (expect <= kStressItems)
+	std::thread consumer(
+		[&]()
 		{
-			if (ring.pop(v))
+			uint64_t expect = 1;
+			uint64_t v = 0;
+			while (expect <= kStressItems)
 			{
-				if (v != expect)
+				if (ring.pop(v))
 				{
-					lost.fetch_add(1, std::memory_order_relaxed);
+					if (v != expect)
+					{
+						lost.fetch_add(1, std::memory_order_relaxed);
+					}
+					++expect;
+					received.fetch_add(1, std::memory_order_relaxed);
 				}
-				++expect;
-				received.fetch_add(1, std::memory_order_relaxed);
+				else
+				{
+					empty_hits.fetch_add(1, std::memory_order_relaxed);
+				}
 			}
-			else
-			{
-				empty_hits.fetch_add(1, std::memory_order_relaxed);
-			}
-		}
-	});
+		});
 
 	producer.join();
 	consumer.join();
@@ -122,11 +124,12 @@ void stress_test()
 	uint64_t v = 0;
 	check(received.load() == kStressItems && ring.pop(v) == false, "stress: exact 1M received, ring empty");
 	check(lost.load() == 0, "stress: zero lost/dup/reorder");
-	std::printf("INFO: received=%llu empty_hits=%llu full_retries=%llu\n", static_cast<unsigned long long>(received.load()), static_cast<unsigned long long>(empty_hits.load()),
+	std::printf(
+		"INFO: received=%llu empty_hits=%llu full_retries=%llu\n", static_cast<unsigned long long>(received.load()), static_cast<unsigned long long>(empty_hits.load()),
 		static_cast<unsigned long long>(full_retries.load()));
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {

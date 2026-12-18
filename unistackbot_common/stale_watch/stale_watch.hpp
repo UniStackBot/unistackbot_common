@@ -38,8 +38,7 @@ public:
 	};
 
 	// stale_cycles: 断流判定阈值 (控制周期数); 0 = 关闭 (永不离开 LIVE)
-	explicit StaleWatch(uint32_t stale_cycles = 0)
-		: stale_cycles_(stale_cycles)
+	explicit StaleWatch(uint32_t stale_cycles = 0) : stale_cycles_(stale_cycles)
 	{
 	}
 
@@ -55,7 +54,7 @@ public:
 		}
 		else
 		{
-			++since_;   // 静默拍持续计数 (STALE 后也数: 诊断"死了多久")
+			++since_; // 静默拍持续计数 (STALE 后也数: 诊断"死了多久")
 			if (state_ == State::LIVE && stale_cycles_ != 0u && since_ > stale_cycles_)
 			{
 				state_ = State::STALE;
@@ -65,10 +64,16 @@ public:
 		return state_;
 	}
 
-	[[nodiscard]] State state() const {return state_;}
+	[[nodiscard]] State state() const
+	{
+		return state_;
+	}
 
 	// 距上次 seq 变化已过周期数 (观测/诊断用)
-	[[nodiscard]] uint32_t cyclesSinceUpdate() const {return since_;}
+	[[nodiscard]] uint32_t cyclesSinceUpdate() const
+	{
+		return since_;
+	}
 
 	// 生命周期复位 (on_activate 调用): 回 IDLE, 忘掉旧流 —— 重激活不继承断流态,
 	// 首个新 seq 到来时重新 LIVE
@@ -82,9 +87,9 @@ public:
 private:
 	uint32_t stale_cycles_{0};
 	State state_{State::IDLE};
-	uint32_t since_{0};        // seq 未变的连续周期数
-	uint64_t last_seq_{0};     // 上次见到的 seq (0 = 从未; 首个非零 seq 必然触发 LIVE)
+	uint32_t since_{0};    // seq 未变的连续周期数
+	uint64_t last_seq_{0}; // 上次见到的 seq (0 = 从未; 首个非零 seq 必然触发 LIVE)
 };
 
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__STALE_WATCH_HPP_
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__STALE_WATCH_HPP_

@@ -25,6 +25,9 @@
  * 编译 (组件目录内):
  *   g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -I../rt_tune bench_sp_latest_chain.cpp -o /tmp/bench_chain -pthread
  */
+#include "rt_tune.hpp"
+#include "sp_latest.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -35,30 +38,28 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
-#include <sys/mman.h>
 #include <thread>
 #include <vector>
 
-#include "rt_tune.hpp"
-#include "sp_latest.hpp"
+#include <sys/mman.h>
 
 namespace
 {
 
-constexpr int kCpuCm = 1;     // 核1 = CM update
-constexpr int kCpuBus = 2;    // 核2 = 总线 (read/write)
-constexpr int32_t kPrioCm = 80;   // CM 档 (yaml thread_priority)
-constexpr int32_t kPrioBus = 90;  // 总线主站档 (IgH, 高于 CM: write 不可被 update 推迟)
-constexpr int64_t kWarmupNs = 500'000'000LL;    // 共同预热窗 (墙钟 0.5s)
+constexpr int kCpuCm = 1;                    // 核1 = CM update
+constexpr int kCpuBus = 2;                   // 核2 = 总线 (read/write)
+constexpr int32_t kPrioCm = 80;              // CM 档 (yaml thread_priority)
+constexpr int32_t kPrioBus = 90;             // 总线主站档 (IgH, 高于 CM: write 不可被 update 推迟)
+constexpr int64_t kWarmupNs = 500'000'000LL; // 共同预热窗 (墙钟 0.5s)
 constexpr size_t kStackPadBytes = 256u * 1024u;
-constexpr int32_t kJoints = 32;        // 总线报文按 32 关节设计 (kMaxJoints 整机预算, 2026-10-21 起 32; 原 16 已扩)
+constexpr int32_t kJoints = 32; // 总线报文按 32 关节设计 (kMaxJoints 整机预算, 2026-10-21 起 32; 原 16 已扩)
 constexpr uint8_t kModeCsp = 1;
-constexpr double kPgain = 0.5;          // CM 模拟: P 控制
-constexpr double kActuatorRate = 0.05;  // 执行器一阶逼近系数 (每拍 5%, 同 kinematic 后端语义)
-constexpr double kRefFreqHz = 1.0;      // 正弦跟踪目标频率 (时变目标, 跟踪误差才能暴露数据新鲜度代价)
+constexpr double kPgain = 0.5;         // CM 模拟: P 控制
+constexpr double kActuatorRate = 0.05; // 执行器一阶逼近系数 (每拍 5%, 同 kinematic 后端语义)
+constexpr double kRefFreqHz = 1.0;     // 正弦跟踪目标频率 (时变目标, 跟踪误差才能暴露数据新鲜度代价)
 constexpr double kPi = 3.14159265358979323846;
-constexpr int32_t kMissRingN = 1024;    // 尾窗 miss 统计 (拍)
-constexpr int64_t kBusTurnaroundNs = 100'000;  // 模拟总线往返 (EtherCAT 100Mbps 网段+从站处理典型量级)
+constexpr int32_t kMissRingN = 1024;          // 尾窗 miss 统计 (拍)
+constexpr int64_t kBusTurnaroundNs = 100'000; // 模拟总线往返 (EtherCAT 100Mbps 网段+从站处理典型量级)
 
 // 正弦参考轨迹 (两线程共享的纯函数): 幅度按关节编号变化
 double refPos(int32_t j, double t_s)
@@ -77,8 +78,8 @@ struct Feedback
 	double torque[kJoints];
 	int32_t error_code[kJoints];
 	double bus_voltage;
-	int64_t stamp_ns;   // 总线 read() 时刻 (E2E 测量)
-	uint8_t reserved[48];   // 912 → 960 = 15×64
+	int64_t stamp_ns;     // 总线 read() 时刻 (E2E 测量)
+	uint8_t reserved[48]; // 912 → 960 = 15×64
 };
 static_assert(sizeof(Feedback) == 960, "Feedback 须为 64 的倍数 (槽对齐)");
 
@@ -90,8 +91,8 @@ struct Command
 	double torque_ff[kJoints];
 	uint8_t mode[kJoints];
 	uint8_t enable[kJoints];
-	int64_t stamp_ns;   // CM update() 时刻
-	uint8_t reserved[56];   // 840 → 896 = 14×64
+	int64_t stamp_ns;     // CM update() 时刻
+	uint8_t reserved[56]; // 840 → 896 = 14×64
 };
 static_assert(sizeof(Command) == 896, "Command 须为 64 的倍数 (槽对齐)");
 
@@ -105,32 +106,32 @@ struct Stats
 
 struct ChainStats
 {
-	Stats wake;                // 周期唤醒延迟 (每统计拍必记)
-	Stats e2e;                 // 通道消费 E2E (read 成功才记)
-	int64_t seq_d0 = 0;        // 步进=0 (重复读)
-	int64_t seq_d1 = 0;        // 步进=1 (一个版本; SpLatest 每 publish seq+2, 同频正常读即此)
+	Stats wake;         // 周期唤醒延迟 (每统计拍必记)
+	Stats e2e;          // 通道消费 E2E (read 成功才记)
+	int64_t seq_d0 = 0; // 步进=0 (重复读)
+	int64_t seq_d1 = 0; // 步进=1 (一个版本; SpLatest 每 publish seq+2, 同频正常读即此)
 	int64_t seq_d2 = 0;
-	int64_t seq_dgt2 = 0;      // 步进>2 (上游覆盖写丢版本, 值通道正常行为)
-	int64_t miss = 0;          // 无可用帧 (kNone 且从未 live — 罕见)
-	int64_t stale_frames = 0;  // 本拍用上一帧 (kNone 且历史 live — 需求语义的正常降级)
-	int64_t init_frames = 0;   // init 占位帧 (seq==kInitFrameSeq, 非实际反馈, 已忽略)
-	double err_sum_sq = 0.0;   // 稳态跟踪误差平方和 (总线侧统计, 时变目标)
+	int64_t seq_dgt2 = 0;     // 步进>2 (上游覆盖写丢版本, 值通道正常行为)
+	int64_t miss = 0;         // 无可用帧 (kNone 且从未 live — 罕见)
+	int64_t stale_frames = 0; // 本拍用上一帧 (kNone 且历史 live — 需求语义的正常降级)
+	int64_t init_frames = 0;  // init 占位帧 (seq==kInitFrameSeq, 非实际反馈, 已忽略)
+	double err_sum_sq = 0.0;  // 稳态跟踪误差平方和 (总线侧统计, 时变目标)
 	double err_max = 0.0;
 	int64_t err_n = 0;
-	uint8_t miss_ring[kMissRingN] = {0};  // 尾窗环形 (最近 kMissRingN 统计拍)
+	uint8_t miss_ring[kMissRingN] = {0}; // 尾窗环形 (最近 kMissRingN 统计拍)
 	int64_t miss_ring_sum = 0;
 	int32_t miss_ring_idx = 0;
-	bool seq_regress = false;  // seq 回退 (bug 哨兵, 契约违反)
+	bool seq_regress = false; // seq 回退 (bug 哨兵, 契约违反)
 	uint64_t last_seq = 0;
 	bool have_last = false;
 };
 
 struct WinArg
 {
-	int64_t start_ns = 0;   // 共同窗口
+	int64_t start_ns = 0; // 共同窗口
 	int64_t end_ns = 0;
 	int64_t period_ns = 1'000'000;
-	int64_t budget = 0;     // 预分配拍数上限 (含 warmup 余量)
+	int64_t budget = 0; // 预分配拍数上限 (含 warmup 余量)
 	ChainStats cs;
 };
 
@@ -149,7 +150,7 @@ timespec toTimespec(int64_t ns)
 	return ts;
 }
 
-double percentileUs(std::vector<double> &v, double p)
+double percentileUs(std::vector<double> & v, double p)
 {
 	if (v.empty())
 	{
@@ -170,7 +171,7 @@ void stackPad()
 	asm volatile("" ::"r"(pad) : "memory");
 }
 
-void record(Stats &s, double lat_us)
+void record(Stats & s, double lat_us)
 {
 	const size_t k = static_cast<size_t>(s.n);
 	s.all_us[k] = lat_us;
@@ -185,7 +186,7 @@ void record(Stats &s, double lat_us)
 	}
 }
 
-void pushMissRing(ChainStats &cs, bool miss)
+void pushMissRing(ChainStats & cs, bool miss)
 {
 	cs.miss_ring_sum -= cs.miss_ring[cs.miss_ring_idx];
 	cs.miss_ring[cs.miss_ring_idx] = miss ? 1 : 0;
@@ -193,7 +194,7 @@ void pushMissRing(ChainStats &cs, bool miss)
 	cs.miss_ring_idx = (cs.miss_ring_idx + 1) % kMissRingN;
 }
 
-void recordSeq(ChainStats &cs, uint64_t seq)
+void recordSeq(ChainStats & cs, uint64_t seq)
 {
 	if (cs.have_last)
 	{
@@ -230,15 +231,15 @@ void recordSeq(ChainStats &cs, uint64_t seq)
 struct BusArg
 {
 	WinArg common;
-	double position[kJoints] = {0};    // 执行器状态 (本地, 模拟硬件)
-	double velocity[kJoints] = {0};    // 反馈遥测 (静态模拟值, main 装配期填)
+	double position[kJoints] = {0}; // 执行器状态 (本地, 模拟硬件)
+	double velocity[kJoints] = {0}; // 反馈遥测 (静态模拟值, main 装配期填)
 	double torque[kJoints] = {0};
 	int32_t err_code[kJoints] = {0};
 	double bus_voltage = 48.0;
 	int32_t tune_rc = -1;
 };
 
-void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot_common::SpLatest<Command> *ch_cmd)
+void busMain(BusArg * a, unistackbot_common::SpLatest<Feedback> * ch_fb, unistackbot_common::SpLatest<Command> * ch_cmd)
 {
 	stackPad();
 	a->tune_rc = unistackbot_common::rt_tune::apply(kCpuBus, kPrioBus, 0, "chain_bus");
@@ -262,7 +263,7 @@ void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackb
 			break;
 		}
 		const bool stat = now >= stat_after;
-		const int64_t tick = target - period_ns;   // 本拍拍首
+		const int64_t tick = target - period_ns; // 本拍拍首
 
 		// ---- IgH 原生拍内顺序: send(上拍缓存 cmd) → 总线往返 → receive → publish fb → read cmd(供下拍) ----
 		// 结构即解: publish fb 与 read cmd 都天然落在拍首+往返(~100µs), 两个撞窗点全部离开拍首 —
@@ -288,8 +289,7 @@ void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackb
 		// cmd 保持 = 上一帧, 仅当历史已有真实帧 (cmd_live) 才应用; init 占位挡在执行器外
 		bool cmd_miss = false;
 		const auto cmd_kind = ch_cmd->readLastFrame(cmd, cmd_seq);
-		const bool use_cmd = (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kLive)
-			|| (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kNone && cmd_live);
+		const bool use_cmd = (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kLive) || (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kNone && cmd_live);
 		if (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kLive)
 		{
 			cmd_live = true;
@@ -302,7 +302,7 @@ void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackb
 		{
 			if (stat && cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kNone)
 			{
-				++a->common.cs.stale_frames;  // 本拍沿用上一帧 (正常降级, 数据仍可用)
+				++a->common.cs.stale_frames; // 本拍沿用上一帧 (正常降级, 数据仍可用)
 			}
 			for (int32_t j = 0; j < kJoints; ++j)
 			{
@@ -319,11 +319,11 @@ void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackb
 			cmd_miss = true;
 			if (cmd_kind == unistackbot_common::SpLatest<Command>::FrameKind::kInit)
 			{
-				++a->common.cs.init_frames;   // CM 未上线的占位帧: 忽略
+				++a->common.cs.init_frames; // CM 未上线的占位帧: 忽略
 			}
 			else
 			{
-				++a->common.cs.miss;          // kNone 且从未 live: 无可用帧 (罕见)
+				++a->common.cs.miss; // kNone 且从未 live: 无可用帧 (罕见)
 			}
 		}
 
@@ -351,18 +351,18 @@ void busMain(BusArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackb
 struct CmArg
 {
 	WinArg common;
-	int64_t phase_ns = 0;   // 初始相位 (模拟 ros2_control 激活时序: 指定或随机)
+	int64_t phase_ns = 0; // 初始相位 (模拟 ros2_control 激活时序: 指定或随机)
 	int32_t tune_rc = -1;
 };
 
-void cmMain(CmArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot_common::SpLatest<Command> *ch_cmd)
+void cmMain(CmArg * a, unistackbot_common::SpLatest<Feedback> * ch_fb, unistackbot_common::SpLatest<Command> * ch_cmd)
 {
 	stackPad();
 	a->tune_rc = unistackbot_common::rt_tune::apply(kCpuCm, kPrioCm, 0, "chain_cm");
 
 	const int64_t period_ns = a->common.period_ns;
 	const int64_t stat_after = a->common.start_ns + kWarmupNs;
-	int64_t target = a->common.start_ns + a->phase_ns + period_ns;   // 相位 = 启动时刻平移, 之后自由跑
+	int64_t target = a->common.start_ns + a->phase_ns + period_ns; // 相位 = 启动时刻平移, 之后自由跑
 	// 终版姿势三件套: 持久接收变量 (kNone 时 out = 上一帧的载体) + live 历史 (防 init 残留)
 	Feedback fb{};
 	uint64_t fb_seq = 0;
@@ -384,8 +384,7 @@ void cmMain(CmArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot
 		// fb 保持 = 上一帧, 仅当历史已有真实帧 (fb_live) 才进控制; init 占位挡在控制外
 		bool fb_miss = false;
 		const auto fb_kind = ch_fb->readLastFrame(fb, fb_seq);
-		const bool use_fb = (fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kLive)
-			|| (fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kNone && fb_live);
+		const bool use_fb = (fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kLive) || (fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kNone && fb_live);
 		if (fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kLive)
 		{
 			fb_live = true;
@@ -398,7 +397,7 @@ void cmMain(CmArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot
 		{
 			if (stat && fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kNone)
 			{
-				++a->common.cs.stale_frames;   // 本拍沿用上一帧 (正常降级)
+				++a->common.cs.stale_frames; // 本拍沿用上一帧 (正常降级)
 			}
 			const double t_s = static_cast<double>(now) * 1.0e-9;
 			Command cmd{};
@@ -424,11 +423,11 @@ void cmMain(CmArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot
 			fb_miss = true;
 			if (stat && fb_kind == unistackbot_common::SpLatest<Feedback>::FrameKind::kInit)
 			{
-				++a->common.cs.init_frames;   // init 占位帧 (总线未上线): 忽略, 本拍不产 cmd
+				++a->common.cs.init_frames; // init 占位帧 (总线未上线): 忽略, 本拍不产 cmd
 			}
 			else if (stat)
 			{
-				++a->common.cs.miss;          // kNone 且从未 live: 无可用帧 (罕见)
+				++a->common.cs.miss; // kNone 且从未 live: 无可用帧 (罕见)
 			}
 		}
 
@@ -440,24 +439,24 @@ void cmMain(CmArg *a, unistackbot_common::SpLatest<Feedback> *ch_fb, unistackbot
 	}
 }
 
-void printLine(const char *tag, const WinArg &c)
+void printLine(const char * tag, const WinArg & c)
 {
-	const ChainStats &cs = c.cs;
+	const ChainStats & cs = c.cs;
 	std::vector<double> w = cs.wake.all_us;
 	w.resize(static_cast<size_t>(cs.wake.n));
 	std::vector<double> e = cs.e2e.all_us;
 	e.resize(static_cast<size_t>(cs.e2e.n));
-	std::printf("%s wake: p50=%.1f p99=%.1f max=%.1fµs (>100: %" PRId64 "/%" PRId64 ") | "
+	std::printf(
+		"%s wake: p50=%.1f p99=%.1f max=%.1fµs (>100: %" PRId64 "/%" PRId64 ") | "
 		"e2e: p50=%.0f p99=%.0f max=%.0fµs | miss=%" PRId64 " 旧帧=%" PRId64 " init帧=%" PRId64 " 尾窗=%" PRId64 "/%" PRId32 " | "
 		"跟踪 errRMS=%.4f max=%.4f | seq 0/1/2/>2: %" PRId64 "/%" PRId64 "/%" PRId64 "/%" PRId64 "\n",
-		tag, percentileUs(w, 0.50), percentileUs(w, 0.99), cs.wake.max_us, cs.wake.over_100, cs.wake.n, percentileUs(e, 0.50), percentileUs(e, 0.99), percentileUs(e, 1.0),
-		cs.miss, cs.stale_frames, cs.init_frames, cs.miss_ring_sum, kMissRingN,
-		(cs.err_n > 0) ? std::sqrt(cs.err_sum_sq / static_cast<double>(cs.err_n)) : 0.0, cs.err_max, cs.seq_d0, cs.seq_d1, cs.seq_d2, cs.seq_dgt2);
+		tag, percentileUs(w, 0.50), percentileUs(w, 0.99), cs.wake.max_us, cs.wake.over_100, cs.wake.n, percentileUs(e, 0.50), percentileUs(e, 0.99), percentileUs(e, 1.0), cs.miss, cs.stale_frames,
+		cs.init_frames, cs.miss_ring_sum, kMissRingN, (cs.err_n > 0) ? std::sqrt(cs.err_sum_sq / static_cast<double>(cs.err_n)) : 0.0, cs.err_max, cs.seq_d0, cs.seq_d1, cs.seq_d2, cs.seq_dgt2);
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char **argv)
+int main(int argc, char ** argv)
 {
 	if (argc < 4)
 	{
@@ -486,13 +485,11 @@ int main(int argc, char **argv)
 	ch_cmd.init(Command{});
 
 	// CM 初始相位: 指定或随机 (模拟 ros2_control 激活时序不可控)
-	const int64_t cm_phase_ns = (phase_arg >= 0)
-		? phase_arg * 1000LL
-		: [&]()
-		{
-			std::mt19937_64 rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
-			return static_cast<int64_t>(rng() % static_cast<uint64_t>(cm_period)) * 1000LL;
-		}();
+	const int64_t cm_phase_ns = (phase_arg >= 0) ? phase_arg * 1000LL : [&]()
+	{
+		std::mt19937_64 rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+		return static_cast<int64_t>(rng() % static_cast<uint64_t>(cm_period)) * 1000LL;
+	}();
 
 	const int64_t start = clockNowNs();
 	BusArg ba;
@@ -525,8 +522,9 @@ int main(int argc, char **argv)
 
 	const uint32_t t_fb = ch_fb.tears();
 	const uint32_t t_cmd = ch_cmd.tears();
-	std::printf("总线 核%d FIFO%" PRId32 " @%.0fHz | CM 核%d FIFO%" PRId32 " @%.0fHz 相位=%" PRId64 "µs | 撕裂 fb/cmd=%u/%u\n", kCpuBus, kPrioBus, 1.0e6 / static_cast<double>(bus_period),
-		kCpuCm, kPrioCm, 1.0e6 / static_cast<double>(cm_period), cm_phase_ns / 1000, t_fb, t_cmd);
+	std::printf(
+		"总线 核%d FIFO%" PRId32 " @%.0fHz | CM 核%d FIFO%" PRId32 " @%.0fHz 相位=%" PRId64 "µs | 撕裂 fb/cmd=%u/%u\n", kCpuBus, kPrioBus, 1.0e6 / static_cast<double>(bus_period), kCpuCm, kPrioCm,
+		1.0e6 / static_cast<double>(cm_period), cm_phase_ns / 1000, t_fb, t_cmd);
 	printLine("[bus]", ba.common);
 	printLine("[cm ]", ca.common);
 

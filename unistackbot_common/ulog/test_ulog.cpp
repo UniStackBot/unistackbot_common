@@ -11,8 +11,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,13 +24,13 @@ namespace
 {
 
 using unistackbot_common::ulog_config;
+using unistackbot_common::ulog_dropped;
 using unistackbot_common::ulog_flush;
 using unistackbot_common::ulog_init;
 using unistackbot_common::ulog_level;
 using unistackbot_common::ulog_set_level;
 using unistackbot_common::ulog_shutdown;
 using unistackbot_common::ulog_written;
-using unistackbot_common::ulog_dropped;
 
 int g_failures = 0;
 
@@ -47,9 +47,7 @@ void check(bool ok, const char * name)
 thread_local int t_in_emit = 0;
 int g_emit_mallocs = 0;
 
-
-
-}  // namespace
+} // namespace
 
 // 自定义 new=malloc/delete=free 配对正确 (警告抑制见文件头)
 void * operator new(size_t sz)
@@ -89,7 +87,7 @@ size_t count_lines(const char * path)
 		return 0;
 	}
 	size_t n = 0;
-	char buf[512];
+	char buf[1024];
 	while (std::fgets(buf, sizeof(buf), f) != nullptr)
 	{
 		++n;
@@ -105,7 +103,7 @@ bool file_contains(const char * path, const char * needle)
 	{
 		return false;
 	}
-	char buf[512];
+	char buf[1024];
 	bool found = false;
 	while (!found && std::fgets(buf, sizeof(buf), f) != nullptr)
 	{
@@ -121,7 +119,13 @@ bool file_contains(const char * path, const char * needle)
 // 行格式验证: [YYYY-mm-dd HH:MM:SS.mmm] [LEVEL] msg
 bool line_format_ok(const char * line)
 {
-	int y, mo, d, h, mi, s, ms;
+	int y;
+	int mo;
+	int d;
+	int h;
+	int mi;
+	int s;
+	int ms;
 	char level[8];
 	if (std::sscanf(line, "[%4d-%2d-%2d %2d:%2d:%2d.%3d] [%7[^]]]", &y, &mo, &d, &h, &mi, &s, &ms, level) != 8)
 	{
@@ -167,21 +171,24 @@ void functional_tests()
 	ulog_flush();
 	check(file_contains(log.c_str(), "raw-literal-fast-path"), "raw: literal lands via fast path");
 
-	const std::string message(200, 'A');
-	ULOG_INFO("%s-tail", message.c_str());
-	const std::string oversized(300, 'B');
-	ULOG_INFO("%s", oversized.c_str());
-	const std::string raw(300, 'Z');
-	ULOG_INFO_RAW(raw.c_str());
+	const std::string full(511, 'A');
+	const std::string long_msg(512, 'B');
+	const std::string raw_full(511, 'Y');
+	const std::string raw_long(512, 'Z');
+	ULOG_INFO("%s", full.c_str());
+	ULOG_INFO("%s", long_msg.c_str());
+	ULOG_INFO_RAW(raw_full.c_str());
+	ULOG_INFO_RAW(raw_long.c_str());
 	ulog_flush();
-	check(file_contains(log.c_str(), (message + "-tail").c_str()), "200-byte message preserved");
-	check(file_contains(log.c_str(), std::string(255, 'B').c_str()) &&
-		!file_contains(log.c_str(), std::string(256, 'B').c_str()), "255-byte payload limit");
-
-	check(file_contains(log.c_str(), std::string(255, 'Z').c_str()), "long raw message preserved");
+	check(file_contains(log.c_str(), full.c_str()), "formatted: 511 bytes preserved");
+	check(file_contains(log.c_str(), std::string(511, 'B').c_str()) && !file_contains(log.c_str(), long_msg.c_str()), "formatted: byte 512 truncated");
+	check(file_contains(log.c_str(), raw_full.c_str()), "raw: 511 bytes preserved");
+	check(file_contains(log.c_str(), std::string(511, 'Z').c_str()) && !file_contains(log.c_str(), raw_long.c_str()), "raw: byte 512 truncated");
 	const auto baseline = count_lines(log.c_str());
-	auto burst = [] {
-		for (int i = 0; i < 100; ++i) {
+	auto burst = []
+	{
+		for (int i = 0; i < 100; ++i)
+		{
 			ULOG_INFO_THROTTLE_MS(100, "throttle info");
 			ULOG_WARN_THROTTLE_MS(100, "throttle warn");
 			ULOG_ERROR_THROTTLE_MS(100, "throttle error");
@@ -280,7 +287,7 @@ void rotation_tests()
 	ulog_config cfg;
 	cfg.console = false;
 	cfg.file_path = log.c_str();
-	cfg.max_bytes = 1024;   // 1KB: 几条就触发
+	cfg.max_bytes = 1024; // 1KB: 几条就触发
 	cfg.backups = 2;
 	ulog_init(cfg);
 
@@ -293,7 +300,7 @@ void rotation_tests()
 	struct stat st;
 	const bool has_current = ::stat(log.c_str(), &st) == 0 && st.st_size <= 1024;
 	const bool has_b1 = ::stat(l1.c_str(), &st) == 0;
-	const bool no_b3 = ::stat((log + ".3").c_str(), &st) != 0;   // backups=2: 最多 .1 .2
+	const bool no_b3 = ::stat((log + ".3").c_str(), &st) != 0; // backups=2: 最多 .1 .2
 	check(has_current && has_b1 && no_b3, "rotation: files rolled, backup count respected");
 }
 
@@ -316,17 +323,18 @@ void storm_test()
 	std::vector<std::thread> pool;
 	for (int t = 0; t < kThreads; ++t)
 	{
-		pool.emplace_back([t, &go]()
-		{
-			while (!go.load(std::memory_order_acquire))
+		pool.emplace_back(
+			[t, &go]()
 			{
-				std::this_thread::yield();
-			}
-			for (uint64_t i = 0; i < kPer; ++i)
-			{
-				ULOG_INFO("T%d-i=%llu", t, static_cast<unsigned long long>(i));
-			}
-		});
+				while (!go.load(std::memory_order_acquire))
+				{
+					std::this_thread::yield();
+				}
+				for (uint64_t i = 0; i < kPer; ++i)
+				{
+					ULOG_INFO("T%d-i=%llu", t, static_cast<unsigned long long>(i));
+				}
+			});
 	}
 	go.store(true, std::memory_order_release);
 	for (auto & th : pool)
@@ -345,12 +353,12 @@ void storm_test()
 	uint64_t per_t_last[kThreads];
 	for (int t = 0; t < kThreads; ++t)
 	{
-		per_t_last[t] = UINT64_MAX;   // 哨兵 = 该线程首条, 不参与比较
+		per_t_last[t] = UINT64_MAX; // 哨兵 = 该线程首条, 不参与比较
 	}
 	bool order_ok = true;
 	bool format_ok = true;
 	FILE * f = std::fopen(log.c_str(), "r");
-	char buf[512];
+	char buf[1024];
 	while (std::fgets(buf, sizeof(buf), f) != nullptr)
 	{
 		if (!line_format_ok(buf))
@@ -435,24 +443,25 @@ void overload_test()
 	std::vector<std::thread> pool;
 	for (int t = 0; t < kThreads; ++t)
 	{
-		pool.emplace_back([&]()
-		{
-			uint64_t local_max = 0;
-			for (uint64_t i = 0; i < kPer; ++i)
+		pool.emplace_back(
+			[&]()
 			{
-				const auto t0 = std::chrono::steady_clock::now();
-				ULOG_INFO("overload-flood-payload-%llu-xxxxxxxxxxxx", static_cast<unsigned long long>(i));
-				const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-				if (static_cast<uint64_t>(dt) > local_max)
+				uint64_t local_max = 0;
+				for (uint64_t i = 0; i < kPer; ++i)
 				{
-					local_max = static_cast<uint64_t>(dt);
+					const auto t0 = std::chrono::steady_clock::now();
+					ULOG_INFO("overload-flood-payload-%llu-xxxxxxxxxxxx", static_cast<unsigned long long>(i));
+					const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+					if (static_cast<uint64_t>(dt) > local_max)
+					{
+						local_max = static_cast<uint64_t>(dt);
+					}
 				}
-			}
-			uint64_t cur = max_emit_ns.load(std::memory_order_relaxed);
-			while (local_max > cur && !max_emit_ns.compare_exchange_weak(cur, local_max))
-			{
-			}
-		});
+				uint64_t cur = max_emit_ns.load(std::memory_order_relaxed);
+				while (local_max > cur && !max_emit_ns.compare_exchange_weak(cur, local_max))
+				{
+				}
+			});
 	}
 	for (auto & th : pool)
 	{
@@ -467,12 +476,12 @@ void overload_test()
 	// 5ms = 防死锁哨兵 (8192 环竞争逐出实测 ~100us 量级, 仍是"有界不阻塞", 弱平台留裕度)
 	check(max_emit_ns.load() < 5000000, "overload: caller bounded (<5ms, deadlock sentinel)");
 	check(count_lines(log.c_str()) == written, "overload: file consistent");
-	std::printf("INFO: emitted=%llu written=%llu dropped=%llu max_emit=%lluus\n", static_cast<unsigned long long>(emitted), static_cast<unsigned long long>(written),
-		static_cast<unsigned long long>(dropped), static_cast<unsigned long long>(max_emit_ns.load() / 1000));
+	std::printf(
+		"INFO: emitted=%llu written=%llu dropped=%llu max_emit=%lluus\n", static_cast<unsigned long long>(emitted), static_cast<unsigned long long>(written), static_cast<unsigned long long>(dropped),
+		static_cast<unsigned long long>(max_emit_ns.load() / 1000));
 }
 
-}  // namespace
-
+} // namespace
 
 // 忘记 shutdown 的优雅退出验证: init + log 后直接返回 (不 shutdown),
 // 进程退出时静态析构 ~ULog 兜底 (停线程+落盘) —— 崩溃即非零退出码
@@ -487,7 +496,6 @@ void no_shutdown_exit_test()
 	ULOG_INFO("record-before-exit-without-shutdown");
 }
 
-
 // ---- 引用计数 (2026-09-17 新增): 多组件同进程共用 ulog —— init 幂等计引用,
 //      shutdown 末位才真停。触发场景: ros2_control_node 内 SimControlHardware
 //      与 CartesianMotionController 并存, 各自 init/shutdown 不得互踢。 ----
@@ -501,8 +509,8 @@ void refcount_tests()
 	ca.console = false;
 	ca.file_path = f0.c_str();
 	ca.level = ulog_level::info;
-	ca.max_bytes = 1000000;   // 配额给足: 本测试不验证轮转 (max_bytes=0 会按默认轮转,
-	                          // 67B 就被转走, 内容断言失效 —— 2026-09-17 实测踩中)
+	ca.max_bytes = 1000000; // 配额给足: 本测试不验证轮转 (max_bytes=0 会按默认轮转,
+							// 67B 就被转走, 内容断言失效 —— 2026-09-17 实测踩中)
 	ca.backups = 2;
 	const bool a_ok = ulog_init(ca);
 	check(a_ok, "refcount: A init");
@@ -539,7 +547,7 @@ void refcount_tests()
 
 	// 重开: 新会话正常
 	ulog_config cc = ca;
-	cc.file_path = f1.c_str();   // 新会话独立文件
+	cc.file_path = f1.c_str(); // 新会话独立文件
 	check(ulog_init(cc), "refcount: 停机后再 init");
 	ULOG_INFO("refcount: new session line");
 	ulog_flush();
@@ -552,7 +560,6 @@ void refcount_tests()
 	ulog_shutdown();
 	check(ulog_dropped() >= base2, "refcount: 新会话 shutdown 生效 (emit 短路)");
 }
-
 
 // ---- RAW 快路径与 flush 落盘语义 (2026-09-17 评审修复配套) ----
 void raw_flush_tests()
@@ -607,7 +614,7 @@ void rotate_rename_fail_test()
 	cfg.console = false;
 	cfg.file_path = f0.c_str();
 	cfg.level = ulog_level::info;
-	cfg.max_bytes = 200;   // 几条即触发轮转
+	cfg.max_bytes = 200; // 几条即触发轮转
 	cfg.backups = 2;
 	check(ulog_init(cfg), "rotfail: init");
 	// 让 f0.1 成为目录: rename(file -> 已存在目录) = EISDIR
@@ -615,7 +622,7 @@ void rotate_rename_fail_test()
 	::mkdir(blocker.c_str(), 0755);
 	for (int i = 0; i < 30; ++i)
 	{
-		ULOG_INFO("rotfail line %d padpadpadpad", i);   // 撑过 max_bytes 多次触发轮转
+		ULOG_INFO("rotfail line %d padpadpadpad", i); // 撑过 max_bytes 多次触发轮转
 	}
 	ulog_flush();
 	ulog_shutdown();

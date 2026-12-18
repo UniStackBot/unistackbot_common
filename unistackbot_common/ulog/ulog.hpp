@@ -1,13 +1,15 @@
 #ifndef UNISTACKBOT_COMMON__ULOG_HPP_
 #define UNISTACKBOT_COMMON__ULOG_HPP_
 
+#include "mpsc_ring/mpsc_ring.hpp"
+
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
-#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -21,8 +23,6 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-
-#include "mpsc_ring/mpsc_ring.hpp"
 
 // 队列容量 (2 的幂): 默认 8192 条 ≈ 2.2MB; 过载测试可用 -DULOG_QUEUE_CAPACITY=64 缩小
 #ifndef ULOG_QUEUE_CAPACITY
@@ -53,10 +53,10 @@ enum class ulog_level : uint32_t
 // 组件配置 (init 一次性)
 struct ulog_config
 {
-	bool console = true;             // 终端 sink 开关
-	const char * file_path = nullptr;   // 文件 sink 路径; nullptr = 不写文件
+	bool console = true;                 // 终端 sink 开关
+	const char * file_path = nullptr;    // 文件 sink 路径; nullptr = 不写文件
 	ulog_level level = ulog_level::info; // 默认日志等级
-	size_t max_bytes = 10 * 1024 * 1024;   // 单文件上限 (轮转触发) 10MB
+	size_t max_bytes = 10 * 1024 * 1024; // 单文件上限 (轮转触发) 10MB
 	int backups = 5;                     // 轮转保留份数 (log.1 .. log.N)
 };
 
@@ -67,13 +67,13 @@ namespace ulog_detail
 // drain 序 ≠ seq 序, 顺序对账靠 evicted + 账目守恒)
 struct ULogRecord
 {
-	uint64_t ts_ns{0};    // 入队时墙钟 (vDSO 取时钟, 无 syscall)
+	uint64_t ts_ns{0}; // 入队时墙钟 (vDSO 取时钟, 无 syscall)
 	uint32_t level{0};
-	uint32_t tid{0};      // thread_local 缓存的 gettid, 热路径零 syscall
-	uint8_t msg_len{0};
-	char msg[256]{};      // 预格式化消息 (超长最多 255 字节正文)
+	uint32_t tid{0}; // thread_local 缓存的 gettid, 热路径零 syscall
+	uint16_t msg_len{0};
+	char msg[512]{}; // 预格式化消息 (超长最多 511 字节正文)
 };
-static_assert(sizeof(ULogRecord) == 280, "record layout is part of the contract");
+static_assert(sizeof(ULogRecord) == 536, "record layout is part of the contract");
 static_assert(std::is_trivially_copyable_v<ULogRecord>, "ULogRecord must stay trivially copyable");
 
 ULOG_EXPORT inline MpscRing<ULogRecord, ULOG_QUEUE_CAPACITY> & ring()
@@ -85,7 +85,7 @@ ULOG_EXPORT inline MpscRing<ULogRecord, ULOG_QUEUE_CAPACITY> & ring()
 // 前端状态: active=false (未 init/已 shutdown) 时宏直接短路 —— 连格式化都不做, 零成本
 ULOG_EXPORT inline std::atomic<bool> active{false};
 ULOG_EXPORT inline std::atomic<int> min_level{static_cast<int>(ulog_level::info)};
-ULOG_EXPORT inline std::atomic<uint64_t> noop_dropped{0};   // active=false 期间被短路的条数
+ULOG_EXPORT inline std::atomic<uint64_t> noop_dropped{0}; // active=false 期间被短路的条数
 
 inline uint64_t now_ns() noexcept
 {
@@ -111,7 +111,11 @@ __attribute__((format(printf, 2, 3))) inline void emit(ulog_level level, const c
 	va_start(ap, fmt);
 	const int n = std::vsnprintf(rec.msg, sizeof(rec.msg), fmt, ap);
 	va_end(ap);
-	rec.msg_len = (n < 0) ? 0 : static_cast<uint8_t>(n >= static_cast<int>(sizeof(rec.msg)) ? sizeof(rec.msg) - 1 : n);
+	rec.msg_len = 0;
+	if (n > 0)
+	{
+		rec.msg_len = static_cast<uint16_t>(std::min(static_cast<size_t>(n), sizeof(rec.msg) - 1));
+	}
 	ring().push(rec);
 }
 
@@ -123,7 +127,7 @@ inline void emit_raw(ulog_level level, const char * msg) noexcept
 	rec.level = static_cast<uint32_t>(level);
 	rec.tid = cached_tid();
 	const size_t len = std::strlen(msg);
-	rec.msg_len = static_cast<uint8_t>(std::min(len, sizeof(rec.msg) - 1));
+	rec.msg_len = static_cast<uint16_t>(std::min(len, sizeof(rec.msg) - 1));
 	for (size_t i = 0; i < rec.msg_len; ++i)
 	{
 		rec.msg[i] = msg[i];
@@ -144,8 +148,8 @@ public:
 	size_t max_bytes = 10 * 1024 * 1024;
 	int backups = 5;
 	uint64_t file_bytes = 0;
-	uint64_t evicted_base = 0;   // init 时环内 evicted 的基线 (会话账目独立)
-	std::atomic<uint64_t> written{0};   // 已写出行数 (本会话; written + dropped == emitted)
+	uint64_t evicted_base = 0;        // init 时环内 evicted 的基线 (会话账目独立)
+	std::atomic<uint64_t> written{0}; // 已写出行数 (本会话; written + dropped == emitted)
 
 	// flush 确认 (代际计数, 原子): 前端 req++, 后端排空+落盘后 done=req 并 notify。
 	// gen 用 atomic + relaxed (锁仅服务于 cv 等待 —— 原子化消除 TSAN 对
@@ -163,7 +167,7 @@ public:
 		running.store(false, std::memory_order_relaxed);
 		if (thread.joinable())
 		{
-			thread.join();   // 后端循环 ~1ms 一拍, join 有界
+			thread.join(); // 后端循环 ~1ms 一拍, join 有界
 		}
 		flush_sinks();
 		if (file != nullptr)
@@ -214,7 +218,7 @@ private:
 		const unsigned msec = static_cast<unsigned>((rec.ts_ns % 1000000000ULL) / 1000000ULL);
 		// 同秒时间戳缓存 (2026-09-17 评审 P1): localtime_r 内部涉时区数据访问,
 		// 每条调用是高 TPS 下的后端瓶颈 —— 秒不变则复用格式化结果
-		static time_t last_sec = -1;   // -1 起: 首条必更新缓存 (sec==0 边界)
+		static time_t last_sec = -1; // -1 起: 首条必更新缓存 (sec==0 边界)
 		static char last_stamp[32];
 		static size_t last_sl = 0;
 		if (sec != last_sec)
@@ -225,7 +229,8 @@ private:
 			last_sec = sec;
 		}
 		const size_t sl = last_sl;
-		const int len = std::snprintf(line, sizeof(line), "[%.*s.%03u] [%s] %.*s\n", static_cast<int>(sl), last_stamp, msec, lvname,   // 越界显式判 "UNKNOWN" (加新级别时同步扩表)
+		const int len = std::snprintf(
+			line, sizeof(line), "[%.*s.%03u] [%s] %.*s\n", static_cast<int>(sl), last_stamp, msec, lvname, // 越界显式判 "UNKNOWN" (加新级别时同步扩表)
 			static_cast<int>(rec.msg_len), rec.msg);
 		if (len <= 0)
 		{
@@ -242,7 +247,7 @@ private:
 			file_bytes += ulen;
 			if (rec.level == static_cast<uint32_t>(ulog_level::error))
 			{
-				std::fflush(file);   // error 级强刷: 崩溃现场尽量保住
+				std::fflush(file); // error 级强刷: 崩溃现场尽量保住
 			}
 			if (file_bytes >= max_bytes)
 			{
@@ -270,8 +275,8 @@ public:
 		prctl(PR_SET_NAME, "ulog", 0, 0, 0);
 		// 无害化让路 (职责边界: ulog 保证不干扰采集等 IO 业务 —— 本线程是日志唯一的
 		// 落盘执行者, 主动在 CPU/IO 调度上降级; 失败静默, 非特权环境无碍)
-		setpriority(PRIO_PROCESS, 0, 10);   // CPU: nice +10, 永远让路
-		::syscall(SYS_ioprio_set, 1 /*IOPRIO_WHO_PROCESS*/, 0, (2 /*IOPRIO_CLASS_BE*/ << 13) | 7 /*最低档*/);   // IO: best-effort 最低优先
+		setpriority(PRIO_PROCESS, 0, 10);                                                                     // CPU: nice +10, 永远让路
+		::syscall(SYS_ioprio_set, 1 /*IOPRIO_WHO_PROCESS*/, 0, (2 /*IOPRIO_CLASS_BE*/ << 13) | 7 /*最低档*/); // IO: best-effort 最低优先
 		auto last_flush = std::chrono::steady_clock::now();
 		while (running.load(std::memory_order_relaxed))
 		{
@@ -347,14 +352,16 @@ ULOG_EXPORT inline int & ref_count()
 inline bool throttle(std::atomic<uint64_t> & last, uint64_t interval_ms) noexcept
 {
 	static_assert(std::atomic<uint64_t>::is_always_lock_free);
-	const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;
+	const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;
 	auto previous = last.load(std::memory_order_relaxed);
-	if (previous && (now < previous || now - previous < interval_ms)) return false;
+	if (previous && (now < previous || now - previous < interval_ms))
+	{
+		return false;
+	}
 	return last.compare_exchange_strong(previous, now, std::memory_order_relaxed);
 }
 
-}  // namespace ulog_detail
+} // namespace ulog_detail
 
 // 初始化 (幂等)。返回 false = 文件打开失败 (此时终端模式仍已启动, 见设计 §7);
 // true = 全部就绪。必须在任何日志调用之前完成 (单线程装配期)。
@@ -364,7 +371,7 @@ inline bool ulog_init(const ulog_config & cfg)
 	auto & b = ulog_detail::writer();
 	if (b.running.load(std::memory_order_relaxed))
 	{
-		++ulog_detail::ref_count();   // 幂等 + 计引用 (首配置为准)
+		++ulog_detail::ref_count(); // 幂等 + 计引用 (首配置为准)
 		return true;
 	}
 	ulog_detail::min_level.store(static_cast<int>(cfg.level), std::memory_order_relaxed);
@@ -389,7 +396,11 @@ inline bool ulog_init(const ulog_config & cfg)
 		}
 	}
 	b.running.store(true, std::memory_order_relaxed);
-	b.thread = std::thread([&b]() { b.run(); });
+	b.thread = std::thread(
+		[&b]()
+		{
+			b.run();
+		});
 	ulog_detail::active.store(true, std::memory_order_relaxed);
 	ulog_detail::ref_count() = 1;
 	// 文件开失败: 返回 false 提示, 但终端模式已启动 (设计 §7)
@@ -407,7 +418,7 @@ inline void ulog_shutdown()
 	}
 	if (ulog_detail::ref_count() > 1)
 	{
-		--ulog_detail::ref_count();   // 还有其他组件在用, 只退引用不停机
+		--ulog_detail::ref_count(); // 还有其他组件在用, 只退引用不停机
 		return;
 	}
 	ulog_detail::ref_count() = 0;
@@ -443,7 +454,12 @@ inline void ulog_flush()
 	// 依赖链: MpscRing::push 的发布 store 是 release (mpsc_ring.hpp, 已核实) ——
 	// 该组件若改弱内存序, 此处保证失效, 修改须联动评审
 	const uint64_t my_gen = b.flush_req_gen.fetch_add(1, std::memory_order_release) + 1;
-	b.flush_cv.wait_for(lk, std::chrono::seconds(5), [&b, my_gen]() { return b.flush_done_gen.load(std::memory_order_relaxed) >= my_gen; });
+	b.flush_cv.wait_for(
+		lk, std::chrono::seconds(5),
+		[&b, my_gen]()
+		{
+			return b.flush_done_gen.load(std::memory_order_relaxed) >= my_gen;
+		});
 }
 
 inline void ulog_set_level(ulog_level level)
@@ -484,23 +500,74 @@ inline void ulog_init_console()
 	ulog_init(cfg);
 }
 
-}  // namespace unistackbot_common
+// A single process-wide writer reference, owned by an entry point or lifecycle
+// component. Start and stop are non-RT operations.
+class ULogSession
+{
+public:
+	ULogSession() = default;
+	ULogSession(const ULogSession &) = delete;
+	ULogSession & operator=(const ULogSession &) = delete;
+	~ULogSession()
+	{
+		stop();
+	}
+
+	void startConsole()
+	{
+		if (!started_)
+		{
+			ulog_init_console();
+			started_ = true;
+		}
+	}
+
+	void start(const ulog_config & config)
+	{
+		if (!started_)
+		{
+			// Even if the file cannot be opened, ulog_init acquires a console reference.
+			ulog_init(config);
+			started_ = true;
+		}
+	}
+
+	// The caller transfers the reference to a matching lifecycle shutdown.
+	void release() noexcept
+	{
+		started_ = false;
+	}
+
+	void stop()
+	{
+		if (started_)
+		{
+			ulog_shutdown();
+			started_ = false;
+		}
+	}
+
+private:
+	bool started_{false};
+};
+
+} // namespace unistackbot_common
 
 // ---- 调用侧宏: 级别过滤第一句 (级别外零开销), 编译期 printf 格式检查 ----
 // 丢弃计数语义 (裁定): 仅"未激活短路"计数 (未 init/已 shutdown);
 // 级别过滤是有意为之, 不计入丢弃 —— 混计会让 dropped 失去健康指标意义
 
-#define ULOG_DETAIL_LOG(lv, ...)                                                                            \
-	do                                                                                                      \
-	{                                                                                                       \
-		if (!unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed))                       \
-		{                                                                                                   \
-			unistackbot_common::ulog_detail::noop_dropped.fetch_add(1, std::memory_order_relaxed);          \
-		}                                                                                                   \
-		else if (static_cast<int>(lv) >= unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed)) \
-		{                                                                                                   \
-			unistackbot_common::ulog_detail::emit(lv, ##__VA_ARGS__);                                       \
-		}                                                                                                   \
+#define ULOG_DETAIL_LOG(lv, ...)                                                                                                                                                                       \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (!unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed))                                                                                                                  \
+		{                                                                                                                                                                                              \
+			unistackbot_common::ulog_detail::noop_dropped.fetch_add(1, std::memory_order_relaxed);                                                                                                     \
+		}                                                                                                                                                                                              \
+		else if (static_cast<int>(lv) >= unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed))                                                                                   \
+		{                                                                                                                                                                                              \
+			unistackbot_common::ulog_detail::emit(lv, ##__VA_ARGS__);                                                                                                                                  \
+		}                                                                                                                                                                                              \
 	} while (0)
 
 #define ULOG_DEBUG(...) ULOG_DETAIL_LOG(unistackbot_common::ulog_level::debug, __VA_ARGS__)
@@ -508,14 +575,15 @@ inline void ulog_init_console()
 #define ULOG_WARN(...) ULOG_DETAIL_LOG(unistackbot_common::ulog_level::warn, __VA_ARGS__)
 #define ULOG_ERROR(...) ULOG_DETAIL_LOG(unistackbot_common::ulog_level::error, __VA_ARGS__)
 
-#define ULOG_DETAIL_THROTTLE_MS(level, ms, ...) \
-	do { \
-		static std::atomic<uint64_t> last_ms{0}; \
-		if (unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed) && \
-		    static_cast<int>(level) >= unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed) && \
-		    unistackbot_common::ulog_detail::throttle(last_ms, ms)) { \
-			ULOG_DETAIL_LOG(level, __VA_ARGS__); \
-		} \
+#define ULOG_DETAIL_THROTTLE_MS(level, ms, ...)                                                                                                                                                        \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		static std::atomic<uint64_t> last_ms{0};                                                                                                                                                       \
+		if (unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed) && static_cast<int>(level) >= unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed) &&        \
+			unistackbot_common::ulog_detail::throttle(last_ms, ms))                                                                                                                                    \
+		{                                                                                                                                                                                              \
+			ULOG_DETAIL_LOG(level, __VA_ARGS__);                                                                                                                                                       \
+		}                                                                                                                                                                                              \
 	} while (0)
 #define ULOG_INFO_THROTTLE_MS(ms, ...) ULOG_DETAIL_THROTTLE_MS(unistackbot_common::ulog_level::info, ms, __VA_ARGS__)
 #define ULOG_WARN_THROTTLE_MS(ms, ...) ULOG_DETAIL_THROTTLE_MS(unistackbot_common::ulog_level::warn, ms, __VA_ARGS__)
@@ -524,21 +592,20 @@ inline void ulog_init_console()
 // 无格式快路径: 字面量纯 memcpy, 连 vsnprintf 都不走。
 // active 检查与 ULOG_DETAIL_LOG 对齐 (2026-09-17 评审修复): 未激活时不得付出
 // now_ns/tid/strlen/拷贝/push 的完整 emit 代价, 更不得触碰未消费的环
-#define ULOG_INFO_RAW(msg)                                                                                  \
-	do                                                                                                      \
-	{                                                                                                       \
-		if (unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed))                        \
-		{                                                                                                   \
-			if (static_cast<int>(unistackbot_common::ulog_level::info) >=                                    \
-				unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed))                 \
-			{                                                                                               \
-				unistackbot_common::ulog_detail::emit_raw(unistackbot_common::ulog_level::info, msg);       \
-			}                                                                                               \
-		}                                                                                                   \
-		else                                                                                                \
-		{                                                                                                   \
-			unistackbot_common::ulog_detail::noop_dropped.fetch_add(1, std::memory_order_relaxed);          \
-		}                                                                                                   \
+#define ULOG_INFO_RAW(msg)                                                                                                                                                                             \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (unistackbot_common::ulog_detail::active.load(std::memory_order_relaxed))                                                                                                                   \
+		{                                                                                                                                                                                              \
+			if (static_cast<int>(unistackbot_common::ulog_level::info) >= unistackbot_common::ulog_detail::min_level.load(std::memory_order_relaxed))                                                  \
+			{                                                                                                                                                                                          \
+				unistackbot_common::ulog_detail::emit_raw(unistackbot_common::ulog_level::info, msg);                                                                                                  \
+			}                                                                                                                                                                                          \
+		}                                                                                                                                                                                              \
+		else                                                                                                                                                                                           \
+		{                                                                                                                                                                                              \
+			unistackbot_common::ulog_detail::noop_dropped.fetch_add(1, std::memory_order_relaxed);                                                                                                     \
+		}                                                                                                                                                                                              \
 	} while (0)
 
-#endif  // UNISTACKBOT_COMMON__ULOG_HPP_
+#endif // UNISTACKBOT_COMMON__ULOG_HPP_

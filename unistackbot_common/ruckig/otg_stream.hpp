@@ -30,8 +30,7 @@ namespace unistackbot_common
  * 线程: 实例每线程一份 (内部 Ruckig 同契约), 多线程共享 = 未定义。
  * 稳态 update 零 malloc (T4 实证)。
  */
-template <std::size_t DOFs>
-class OtgStream
+template <std::size_t DOFs> class OtgStream
 {
 public:
 	struct Limits
@@ -64,7 +63,7 @@ public:
 			if (!std::isfinite(limits.max_velocity[i]) || limits.max_velocity[i] <= 0.0 || !std::isfinite(limits.max_acceleration[i]) || limits.max_acceleration[i] <= 0.0 ||
 				!std::isfinite(limits.max_jerk[i]) || limits.max_jerk[i] <= 0.0 || limits.max_velocity[i] > 1e9 || limits.max_acceleration[i] > 1e9 || limits.max_jerk[i] > 1e9)
 			{
-				return false;   // 限值必须为正、有限、低于 Ruckig 数值范围假设 (1e9)
+				return false; // 限值必须为正、有限、低于 Ruckig 数值范围假设 (1e9)
 			}
 		}
 		if (!std::isfinite(dt) || dt <= 0.0)
@@ -105,10 +104,10 @@ public:
 			in_.max_velocity[i] = lim_.max_velocity[i];
 			in_.max_acceleration[i] = lim_.max_acceleration[i];
 			in_.max_jerk[i] = lim_.max_jerk[i];
-			in_.target_position[i] = current_position[i];   // 未接目标前 = 保持
+			in_.target_position[i] = current_position[i]; // 未接目标前 = 保持
 			last_target_[i] = current_position[i];
 		}
-		otg_.reset();   // 强制下拍重算
+		otg_.reset(); // 强制下拍重算
 		initialized_ = true;
 	}
 
@@ -120,7 +119,7 @@ public:
 		if (!initialized_)
 		{
 			hold(NotInitialized, target, out_pos, true);
-			return UpdateResult::Hold;   // 未 reset: 无安全基准, 输出 = 未定义调用方状态
+			return UpdateResult::Hold; // 未 reset: 无安全基准, 输出 = 未定义调用方状态
 		}
 
 		// ---- 输入消毒 1: NaN/Inf 拒绝 (输入问题: 不推进 last_target_, 等上层改正) ----
@@ -153,7 +152,7 @@ public:
 
 		// ---- 调用 Ruckig ----
 		const auto r = otg_.update(in_, out_);
-		last_duration_ = out_.trajectory.get_duration() - out_.time;   // 剩余时长 (健康指标)
+		last_duration_ = out_.trajectory.get_duration() - out_.time; // 剩余时长 (健康指标)
 		if (last_duration_ < 0.0)
 		{
 			last_duration_ = 0.0;
@@ -197,13 +196,34 @@ public:
 
 	// 观测 (健康监控/日志)。lastDuration = Ruckig 剩余时长 [s] —— 持续大于控制周期
 	// 说明目标过于激进 (调参信号); Hold 时可能为 0 (算不出即无轨迹)
-	[[nodiscard]] uint64_t updateCount() const {return update_count_;}
-	[[nodiscard]] uint64_t errorCount() const {return error_count_;}
-	[[nodiscard]] int lastError() const {return last_error_;}
-	[[nodiscard]] double lastDuration() const {return last_duration_;}
-	[[nodiscard]] std::array<double, DOFs> lastVelocity() const {return out_.new_velocity;}
-	[[nodiscard]] std::array<double, DOFs> lastAcceleration() const {return out_.new_acceleration;}
-	[[nodiscard]] bool isInitialized() const {return initialized_;}
+	[[nodiscard]] uint64_t updateCount() const
+	{
+		return update_count_;
+	}
+	[[nodiscard]] uint64_t errorCount() const
+	{
+		return error_count_;
+	}
+	[[nodiscard]] int lastError() const
+	{
+		return last_error_;
+	}
+	[[nodiscard]] double lastDuration() const
+	{
+		return last_duration_;
+	}
+	[[nodiscard]] std::array<double, DOFs> lastVelocity() const
+	{
+		return out_.new_velocity;
+	}
+	[[nodiscard]] std::array<double, DOFs> lastAcceleration() const
+	{
+		return out_.new_acceleration;
+	}
+	[[nodiscard]] bool isInitialized() const
+	{
+		return initialized_;
+	}
 
 private:
 	// 保持处理: 错误码记账 + (可选推进目标) + otg 重置 + 状态回退 + 输出安全值。
@@ -223,13 +243,13 @@ private:
 		}
 		for (std::size_t i = 0; i < DOFs; ++i)
 		{
-			out_pos[i] = last_out_pos_[i];   // 契约: Hold 输出 = 安全保持位
+			out_pos[i] = last_out_pos_[i]; // 契约: Hold 输出 = 安全保持位
 			in_.current_position[i] = last_out_pos_[i];
-			in_.current_velocity[i] = 0.0;   // 位置模式: 保持位伺服使臂静止, 近似成立
+			in_.current_velocity[i] = 0.0; // 位置模式: 保持位伺服使臂静止, 近似成立
 			in_.current_acceleration[i] = 0.0;
 			in_.target_position[i] = last_target_[i];
 		}
-		otg_.reset();   // 强制下拍重算
+		otg_.reset(); // 强制下拍重算
 	}
 
 	ruckig::Ruckig<DOFs> otg_{};
@@ -286,7 +306,10 @@ public:
 		NonFiniteOutput = 401,
 	};
 
-	[[nodiscard]] std::size_t dofs() const { return dofs_; }
+	[[nodiscard]] std::size_t dofs() const
+	{
+		return dofs_;
+	}
 
 	// dofs=自由度数 (节点数); 其余同 OtgStream::init。尺寸不符的 vector → false。
 	[[nodiscard]] bool init(std::size_t dofs, double dt, const Limits & limits, double max_target_jump = 0.1)
@@ -326,7 +349,10 @@ public:
 
 	void scaleVelocityLimits(const std::vector<double> & base, double scale)
 	{
-		for (std::size_t i = 0; i < dofs_; ++i) lim_.max_velocity[i] = base.at(i) * scale;
+		for (std::size_t i = 0; i < dofs_; ++i)
+		{
+			lim_.max_velocity[i] = base.at(i) * scale;
+		}
 	}
 
 	void reset(const std::vector<double> & current_position)
@@ -341,7 +367,7 @@ public:
 	{
 		if (dofs_ == 0 || !in_ || !otg_)
 		{
-			return;   // 未 init: 无可重置状态 (与静态版良性 Hold 语义对齐)
+			return; // 未 init: 无可重置状态 (与静态版良性 Hold 语义对齐)
 		}
 		for (std::size_t i = 0; i < dofs_; ++i)
 		{
@@ -368,7 +394,10 @@ public:
 			hold(NotInitialized, target, out_pos, true);
 			return UpdateResult::Hold;
 		}
-		if (out_pos.size() != dofs_) out_pos.resize(dofs_);
+		if (out_pos.size() != dofs_)
+		{
+			out_pos.resize(dofs_);
+		}
 
 		for (std::size_t i = 0; i < dofs_; ++i)
 		{
@@ -432,28 +461,52 @@ public:
 		return UpdateResult::Ok;
 	}
 
-	[[nodiscard]] uint64_t updateCount() const {return update_count_;}
-	[[nodiscard]] uint64_t errorCount() const {return error_count_;}
-	[[nodiscard]] int lastError() const {return last_error_;}
-	[[nodiscard]] double lastDuration() const {return last_duration_;}
-	[[nodiscard]] const std::vector<double> & lastVelocity() const {return out_->new_velocity;}
-	[[nodiscard]] const std::vector<double> & lastAcceleration() const {return out_->new_acceleration;}
-	[[nodiscard]] bool isInitialized() const {return initialized_;}
+	[[nodiscard]] uint64_t updateCount() const
+	{
+		return update_count_;
+	}
+	[[nodiscard]] uint64_t errorCount() const
+	{
+		return error_count_;
+	}
+	[[nodiscard]] int lastError() const
+	{
+		return last_error_;
+	}
+	[[nodiscard]] double lastDuration() const
+	{
+		return last_duration_;
+	}
+	[[nodiscard]] const std::vector<double> & lastVelocity() const
+	{
+		return out_->new_velocity;
+	}
+	[[nodiscard]] const std::vector<double> & lastAcceleration() const
+	{
+		return out_->new_acceleration;
+	}
+	[[nodiscard]] bool isInitialized() const
+	{
+		return initialized_;
+	}
 
 private:
 	void hold(int code, const std::vector<double> & attempted_target, std::vector<double> & out_pos, bool advance_target)
 	{
 		if (dofs_ == 0 || !in_ || !out_ || !otg_)
 		{
-			return;   // 未 init: 无安全保持位可写, 无状态机可重置 (静态版同场景=良性 Hold, 动态版不能解引用空 optional)
+			return; // 未 init: 无安全保持位可写, 无状态机可重置 (静态版同场景=良性 Hold, 动态版不能解引用空 optional)
 		}
 		++error_count_;
 		last_error_ = code;
-		if (out_pos.size() != dofs_) out_pos.resize(dofs_);
+		if (out_pos.size() != dofs_)
+		{
+			out_pos.resize(dofs_);
+		}
 		const bool target_ok = attempted_target.size() == dofs_;
 		if (advance_target && !target_ok)
 		{
-			advance_target = false;   // 短 target 禁止推进 last_target_ (OOB 读防护)
+			advance_target = false; // 短 target 禁止推进 last_target_ (OOB 读防护)
 		}
 		if (advance_target)
 		{
@@ -502,13 +555,12 @@ private:
  *
  * 线程: 实例每线程一份; 稳态 update 零 malloc (与 OtgStream 同契约)。
  */
-template <std::size_t DOFs>
-class VelocityStream
+template <std::size_t DOFs> class VelocityStream
 {
 public:
 	struct Limits
 	{
-		std::array<double, DOFs> max_velocity;      // 速度幅值界 (目标钳位+轨迹界)
+		std::array<double, DOFs> max_velocity; // 速度幅值界 (目标钳位+轨迹界)
 		std::array<double, DOFs> max_acceleration;
 		std::array<double, DOFs> max_jerk;
 	};
@@ -561,7 +613,7 @@ public:
 			in_.max_velocity[i] = lim_.max_velocity[i];
 			in_.max_acceleration[i] = lim_.max_acceleration[i];
 			in_.max_jerk[i] = lim_.max_jerk[i];
-			in_.target_velocity[i] = current_velocity[i];   // 未接目标前 = 保持
+			in_.target_velocity[i] = current_velocity[i]; // 未接目标前 = 保持
 		}
 		otg_.reset();
 		initialized_ = true;
@@ -585,7 +637,7 @@ public:
 				hold(NonFiniteTarget, out_vel);
 				return UpdateResult::Hold;
 			}
-			target[i] = std::clamp(target[i], -lim_.max_velocity[i], lim_.max_velocity[i]);   // 幅值钳 (速度是有符号量)
+			target[i] = std::clamp(target[i], -lim_.max_velocity[i], lim_.max_velocity[i]); // 幅值钳 (速度是有符号量)
 			in_.target_velocity[i] = target[i];
 		}
 		const auto r = otg_.update(in_, out_);
@@ -612,11 +664,26 @@ public:
 		return UpdateResult::Ok;
 	}
 
-	[[nodiscard]] uint64_t updateCount() const {return update_count_;}
-	[[nodiscard]] uint64_t errorCount() const {return error_count_;}
-	[[nodiscard]] int lastError() const {return last_error_;}
-	[[nodiscard]] std::array<double, DOFs> lastAcceleration() const {return out_.new_acceleration;}
-	[[nodiscard]] bool isInitialized() const {return initialized_;}
+	[[nodiscard]] uint64_t updateCount() const
+	{
+		return update_count_;
+	}
+	[[nodiscard]] uint64_t errorCount() const
+	{
+		return error_count_;
+	}
+	[[nodiscard]] int lastError() const
+	{
+		return last_error_;
+	}
+	[[nodiscard]] std::array<double, DOFs> lastAcceleration() const
+	{
+		return out_.new_acceleration;
+	}
+	[[nodiscard]] bool isInitialized() const
+	{
+		return initialized_;
+	}
 
 private:
 	void hold(int code, std::array<double, DOFs> & out_vel)
@@ -625,7 +692,7 @@ private:
 		last_error_ = code;
 		for (std::size_t i = 0; i < DOFs; ++i)
 		{
-			out_vel[i] = last_out_vel_[i];   // 契约: Hold 输出 = 上一拍安全保持速度
+			out_vel[i] = last_out_vel_[i]; // 契约: Hold 输出 = 上一拍安全保持速度
 			in_.current_velocity[i] = last_out_vel_[i];
 			in_.current_acceleration[i] = 0.0;
 			in_.target_velocity[i] = last_out_vel_[i];
@@ -644,5 +711,5 @@ private:
 	int last_error_{NotInitialized};
 };
 
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__OTG_STREAM_HPP_
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__OTG_STREAM_HPP_

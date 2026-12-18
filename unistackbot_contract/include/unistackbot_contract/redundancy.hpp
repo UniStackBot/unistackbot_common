@@ -53,18 +53,18 @@ namespace unistackbot_algorithm
  */
 enum class RedundancyType : uint8_t
 {
-	PRESERVE = 0,    // 停在老地方: 取解曲线上离上一解最近的点 (流式连续)
-	LOCK_JOINT = 1,  // 锁死一个关节: joint_index 钉在 position[joint_index], 余 6 关节解任务
-	ARM_ANGLE = 2,   // 按臂角挑: psi 定位解曲线上的点 (仅 S-R-S 类构型严格)
+	PRESERVE = 0,   // 停在老地方: 取解曲线上离上一解最近的点 (流式连续)
+	LOCK_JOINT = 1, // 锁死一个关节: joint_index 钉在 position[joint_index], 余 6 关节解任务
+	ARM_ANGLE = 2,  // 按臂角挑: psi 定位解曲线上的点 (仅 S-R-S 类构型严格)
 };
 
 // 冗余偏好 —— POD 形式的带标签联合 (不用 std::variant, 保持定长平凡拷贝, RT 可用)
 struct RedundancyPreference
 {
-	RedundancyType type{RedundancyType::PRESERVE};   // 选解策略 (默认 PRESERVE = 最安全)
-	uint8_t joint_index{};    // [LOCK_JOINT] 被锁关节索引; 锁定值 = 同帧 position[joint_index]
-	double psi{0.0};          // [ARM_ANGLE] 臂角 [rad], 肘部绕肩-腕连线的摆角
+	RedundancyType type{RedundancyType::PRESERVE}; // 选解策略 (默认 PRESERVE = 最安全)
+	uint8_t joint_index{};                         // [LOCK_JOINT] 被锁关节索引; 锁定值 = 同帧 position[joint_index]
+	double psi{0.0};                               // [ARM_ANGLE] 臂角 [rad], 肘部绕肩-腕连线的摆角
 };
 
-}  // namespace unistackbot_algorithm
-#endif  // UNISTACKBOT_ALGORITHM__REDUNDANCY_HPP_
+} // namespace unistackbot_algorithm
+#endif // UNISTACKBOT_ALGORITHM__REDUNDANCY_HPP_

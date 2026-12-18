@@ -1,7 +1,9 @@
 #include "rt_filter.hpp"
+
 #include <cassert>
 #include <cstdio>
-int main() {
+int main()
+{
 	unistackbot_common::LowPassFilter filter(1);
 	assert(filter.update(2, 1) == 1 && filter.update(NAN, 1) == 1);
 	assert(filter.update(3, 0) == 1 && filter.update(3, 1) == 2);

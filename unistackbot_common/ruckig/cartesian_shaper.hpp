@@ -1,13 +1,13 @@
 #ifndef UNISTACKBOT_COMMON__CARTESIAN_SHAPER_HPP_
 #define UNISTACKBOT_COMMON__CARTESIAN_SHAPER_HPP_
 
-#include <Eigen/Geometry>
+#include "ruckig/otg_stream.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 
-#include "ruckig/otg_stream.hpp"
+#include <Eigen/Geometry>
 
 namespace unistackbot_common
 {
@@ -39,8 +39,13 @@ namespace unistackbot_common
 // 组件边界 POD (零 ROS 依赖; 四元数 w 在前, 与 algorithm 包同约定)
 struct ShaperPose
 {
-	double x{0.0}, y{0.0}, z{0.0};
-	double qw{1.0}, qx{0.0}, qy{0.0}, qz{0.0};
+	double x{0.0};
+	double y{0.0};
+	double z{0.0};
+	double qw{1.0};
+	double qx{0.0};
+	double qy{0.0};
+	double qz{0.0};
 };
 
 class CartesianShaper
@@ -50,12 +55,12 @@ public:
 	{
 		// 逐轴语义 (与关节 OTG 同构): 合成笛卡尔速度最高 √3·max_velocity。
 		// 需要各向同性限速的消费方把 max_velocity 设为 v_iso/√3。
-		std::array<double, 3> max_velocity{0.5, 0.5, 0.5};        // 位置 [m/s]
-		std::array<double, 3> max_acceleration{2.0, 2.0, 2.0};   // [m/s²]
-		std::array<double, 3> max_jerk{10.0, 10.0, 10.0};        // [m/s³]
-		double max_angular_velocity{1.0};        // 姿态切空间 [rad/s]
-		double max_angular_acceleration{5.0};    // [rad/s²]
-		double max_angular_jerk{50.0};           // [rad/s³]
+		std::array<double, 3> max_velocity{0.5, 0.5, 0.5};     // 位置 [m/s]
+		std::array<double, 3> max_acceleration{2.0, 2.0, 2.0}; // [m/s²]
+		std::array<double, 3> max_jerk{10.0, 10.0, 10.0};      // [m/s³]
+		double max_angular_velocity{1.0};                      // 姿态切空间 [rad/s]
+		double max_angular_acceleration{5.0};                  // [rad/s²]
+		double max_angular_jerk{50.0};                         // [rad/s³]
 	};
 
 	enum class UpdateResult : uint8_t
@@ -87,7 +92,7 @@ public:
 		// 位置跳变限幅透传; 姿态切空间不限幅 (输入已消毒, 大范围重定向是合法目标)
 		if (!pos_otg_.init(dt, lp, max_target_jump) || !rot_otg_.init(dt, lr, 0.0))
 		{
-			return false;   // 限值/dt 校验由底座完成 (正/有限/<1e9)
+			return false; // 限值/dt 校验由底座完成 (正/有限/<1e9)
 		}
 		dt_ = dt;
 		initialized_ = false;
@@ -142,7 +147,7 @@ public:
 		if (!initialized_)
 		{
 			hold(out);
-			return UpdateResult::Hold;   // 未 reset: 无安全基准
+			return UpdateResult::Hold; // 未 reset: 无安全基准
 		}
 		// ---- 输入消毒: 位置有限性 ----
 		if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
@@ -164,7 +169,7 @@ public:
 		qt.normalize();
 		if (qt.dot(q_anchor_) < 0.0)
 		{
-			qt = Eigen::Quaterniond(-qt.w(), -qt.x(), -qt.y(), -qt.z());   // 切空间最短侧
+			qt = Eigen::Quaterniond(-qt.w(), -qt.x(), -qt.y(), -qt.z()); // 切空间最短侧
 		}
 
 		// ---- 位置通道: OtgStream<3> (Hold 时其 out 恒为安全保持位) ----
@@ -184,8 +189,8 @@ public:
 		out.y = p_out[1];
 		out.z = p_out[2];
 		poseToQuat(q_out_, out);
-		const bool out_finite = std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && std::isfinite(out.qw) && std::isfinite(out.qx) &&
-			std::isfinite(out.qy) && std::isfinite(out.qz);
+		const bool out_finite =
+			std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && std::isfinite(out.qw) && std::isfinite(out.qx) && std::isfinite(out.qy) && std::isfinite(out.qz);
 		if (!out_finite)
 		{
 			++error_count_;
@@ -196,16 +201,24 @@ public:
 		last_ = out;
 		if (rp != OtgStream<3>::UpdateResult::Ok || rr != OtgStream<3>::UpdateResult::Ok)
 		{
-			last_error_ = (rp != OtgStream<3>::UpdateResult::Ok) ? pos_otg_.lastError()
-			                                                     : rot_otg_.lastError();
+			last_error_ = (rp != OtgStream<3>::UpdateResult::Ok) ? pos_otg_.lastError() : rot_otg_.lastError();
 			return UpdateResult::Hold;
 		}
 		return UpdateResult::Ok;
 	}
 
-	[[nodiscard]] uint64_t updateCount() const {return update_count_;}
-	[[nodiscard]] uint64_t errorCount() const {return error_count_;}
-	[[nodiscard]] int lastError() const {return last_error_;}
+	[[nodiscard]] uint64_t updateCount() const
+	{
+		return update_count_;
+	}
+	[[nodiscard]] uint64_t errorCount() const
+	{
+		return error_count_;
+	}
+	[[nodiscard]] int lastError() const
+	{
+		return last_error_;
+	}
 
 private:
 	static Eigen::Quaterniond toQuat(const ShaperPose & p)
@@ -246,7 +259,7 @@ private:
 
 	void hold(ShaperPose & out) const
 	{
-		out = last_;   // Hold = 保持上一拍安全位 (契约同 OtgStream)
+		out = last_; // Hold = 保持上一拍安全位 (契约同 OtgStream)
 	}
 
 	OtgStream<3> pos_otg_{};
@@ -261,5 +274,5 @@ private:
 	int last_error_{NotInitialized};
 };
 
-}  // namespace unistackbot_common
-#endif  // UNISTACKBOT_COMMON__CARTESIAN_SHAPER_HPP_
+} // namespace unistackbot_common
+#endif // UNISTACKBOT_COMMON__CARTESIAN_SHAPER_HPP_
