@@ -82,7 +82,7 @@ struct ObservationView
 struct InterfaceReference
 {
 	std::size_t resource_index;
-	std::uint8_t  channel;      // 0 pos/1 vel/2 eff/3 discrete_group
+	std::uint8_t  channel;      // 0 pos / 1 vel / 2 eff / 3 discrete_group (reserved) / 4 stiffness / 5 damping
 	std::uint16_t element;      // channel=3 组内序
 	double       value;
 	bool         feedforward;

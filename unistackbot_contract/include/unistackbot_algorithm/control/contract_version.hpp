@@ -9,6 +9,28 @@ namespace unistackbot_algorithm
 {
 
 inline constexpr std::uint32_t kAlgorithmAbiVersion = 6;
+inline constexpr std::uint8_t kChannelPosition  = 0;
+inline constexpr std::uint8_t kChannelVelocity  = 1;
+inline constexpr std::uint8_t kChannelEffort    = 2;
+inline constexpr std::uint8_t kChannelDiscrete  = 3;  // reserved for discrete_group
+inline constexpr std::uint8_t kChannelStiffness = 4;  // kp [Nm/rad or N/m]
+inline constexpr std::uint8_t kChannelDamping   = 5;  // kd [Nm·s/rad or N·s/m]
+inline constexpr std::size_t  kMaxCommandChannelCount = 6;
+
+inline constexpr std::uint8_t kChannelMaskPosition  = 1u << 0;
+inline constexpr std::uint8_t kChannelMaskVelocity  = 1u << 1;
+inline constexpr std::uint8_t kChannelMaskEffort    = 1u << 2;
+inline constexpr std::uint8_t kChannelMaskStiffness = 1u << 4;
+inline constexpr std::uint8_t kChannelMaskDamping   = 1u << 5;
+inline constexpr std::uint8_t kSupportedJointChannelMask =
+    kChannelMaskPosition | kChannelMaskVelocity | kChannelMaskEffort |
+    kChannelMaskStiffness | kChannelMaskDamping;  // 0x37
+
+[[nodiscard]] inline constexpr bool isSupportedJointChannel(std::uint8_t channel) noexcept
+{
+    return channel < kMaxCommandChannelCount &&
+        ((kSupportedJointChannelMask & (1u << channel)) != 0u);
+}
 
 enum class ClockDomain : std::uint8_t
 { kMonotonic = 0, kSimulation = 1, kDevice = 2, kRealtime = 3 };
@@ -29,10 +51,6 @@ static_assert(std::is_standard_layout_v<Timestamp> && std::is_trivially_copyable
 	out_ns = newer.ns - older.ns;
 	return true;
 }
-
-inline constexpr std::uint8_t kChannelMaskPosition = 1u << 0;
-inline constexpr std::uint8_t kChannelMaskVelocity = 1u << 1;
-inline constexpr std::uint8_t kChannelMaskEffort = 1u << 2;
 
 inline constexpr std::size_t kMaxResourceName  = 48;
 inline constexpr std::size_t kMaxNameLen       = 256;

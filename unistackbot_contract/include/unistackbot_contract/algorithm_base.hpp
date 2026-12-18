@@ -19,10 +19,10 @@ class AlgorithmBase : public ControlAlgorithm {
     std::string name;
     std::uint8_t mask;
     std::array<std::size_t, 3> rows{missing, missing, missing};
-    std::array<std::size_t, 3> slots{missing, missing, missing};
+    std::array<std::size_t, kMaxCommandChannelCount> slots{};
     double hold{}, target{};
     bool targeted{};
-    std::array<double, 3> direct{};
+    std::array<double, kMaxCommandChannelCount> direct{};
     unsigned present{};
   };
   struct Targets {
@@ -115,8 +115,12 @@ public:
       return i < b.axes_.size() ? b.axes_[i].target : 0.;
     }
     double speedRate() const { return b.targets_.speed; }
+    bool hasStiffnessRef(std::size_t i) const { return hasDirectRef(i, kChannelStiffness); }
+    bool hasDampingRef(std::size_t i) const { return hasDirectRef(i, kChannelDamping); }
+    double stiffnessRef(std::size_t i) const { return directRef(i, kChannelStiffness); }
+    double dampingRef(std::size_t i) const { return directRef(i, kChannelDamping); }
     bool hasDirectRef(std::size_t i, unsigned c) const {
-      return c < 3 && i < b.axes_.size() && (b.axes_[i].present & (1u << c));
+      return c < kMaxCommandChannelCount && isSupportedJointChannel(c) && i < b.axes_.size() && (b.axes_[i].present & (1u << c));
     }
     double directRef(std::size_t i, unsigned c) const {
       return hasDirectRef(i, c) ? b.axes_[i].direct[c] : 0.;
@@ -134,6 +138,7 @@ public:
     bool failed{};
     CommandWriter(AlgorithmBase &b, CycleOutput &o) : base(b), refs(o.refs) {}
     bool set(std::size_t i, std::uint8_t c, double v, bool ff) {
+      if (c >= kChannelStiffness && (!std::isfinite(v) || v < 0)) { failed = true; return false; }
       if (i >= base.axes_.size() || !(base.axes_[i].mask & (1u << c))) return false;
       if (!std::isfinite(v)) { failed = true; return false; }
       auto &slot = base.axes_[i].slots[c];
@@ -144,6 +149,8 @@ public:
   public:
     bool setPosition(std::size_t i, double v, bool ff=false) { return set(i, 0, v, ff); }
     bool setVelocity(std::size_t i, double v, bool ff=false) { return set(i, 1, v, ff); }
+    bool setStiffness(std::size_t i, double v) { return set(i, kChannelStiffness, v, false); }
+    bool setDamping(std::size_t i, double v) { return set(i, kChannelDamping, v, false); }
     bool setEffort(std::size_t i, double v, bool ff=false) { return set(i, 2, v, ff); }
   };
 
@@ -222,10 +229,10 @@ public:
     std::vector<std::string> resources;
     for (std::size_t i = 0; i < names.count; ++i) {
       if (!terminated(names[i]) || !names[i][0] || index(names[i]) != missing ||
-          !masks[i] || masks[i] > 7) return fail("invalid or repeated command resource");
+          !masks[i] || (masks[i] & ~kSupportedJointChannelMask)) return fail("invalid or repeated command resource");
       axes_.push_back({names[i], masks[i]});
       resources.emplace_back(names[i]);
-      for (unsigned c = 0; c < 3; ++c) channels_ += (masks[i] >> c) & 1;
+      for (unsigned c = 0; c < kMaxCommandChannelCount; ++c) channels_ += (masks[i] >> c) & 1;
     }
     for (std::size_t j = 0; j < rows.count; ++j) {
       const auto &row = rows[j];
@@ -318,7 +325,8 @@ public:
       if (!refs.data || !refs.count || refs.count > channels_) return reject();
       for (std::size_t j = 0; j < refs.count; ++j) {
         auto &r = refs[j];
-        if (r.resource_index >= axes_.size() || r.channel >= 3 || r.element ||
+        if (r.resource_index >= axes_.size() || !isSupportedJointChannel(r.channel) ||
+            (r.channel >= kChannelStiffness && r.value < 0) || r.element ||
             !(axes_[r.resource_index].mask & (1u << r.channel)) || !std::isfinite(r.value))
           return reject();
         for (std::size_t k = 0; k < j; ++k)
@@ -367,7 +375,7 @@ public:
     CommandWriter writer(*this, out);
     if (!targets_.stopped) onStep(state, TargetView(*this), writer);
     if (writer.failed) { out.refs.count = 0; return StepResult::kFault; }
-    // Fill omitted channels deterministically, including idle and stop cycles.
+    // Fill only motion channels. An omitted gain retains the hardware command.
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       auto &a = axes_[i];
       if (a.slots[0] == missing) writer.setPosition(i, a.hold);

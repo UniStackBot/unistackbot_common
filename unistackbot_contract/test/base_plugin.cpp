@@ -17,6 +17,10 @@ class Probe final : public AlgorithmBase {
     assert(!out.setVelocity(1, 8));
     out.setPosition(0, t.hasJointTarget() ? t.jointTarget(0) : s.pos(0));
     if (t.hasDirectRef(0, 1)) out.setVelocity(0, t.directRef(0, 1), true);
+    if (t.hasStiffnessRef(0)) out.setStiffness(0, t.stiffnessRef(0));
+    if (t.hasDampingRef(0)) out.setDamping(0, t.dampingRef(0));
+    if (t.hasTwist() && t.twist()[5] < 0) out.setStiffness(0, -1);
+    if (t.hasTwist() && t.twist()[5] == 42) out.setDamping(0, NAN);
     if (t.hasTwist()) out.setEffort(0, t.twist()[5]);
   }
 };

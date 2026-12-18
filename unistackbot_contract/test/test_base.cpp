@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include <unistackbot_contract/plugin_export.hpp>
 #include <cassert>
 #include <cmath>
@@ -11,6 +12,8 @@ using namespace unistackbot_algorithm;
 // glibc interposition also counts calls made from the separately loaded DSO.
 static bool measuring;
 static unsigned calls;
+// TSan owns malloc interposition. Count heap calls separately in the ordinary build.
+#ifndef __SANITIZE_THREAD__
 extern "C" void *__libc_malloc(std::size_t);
 extern "C" void *malloc(std::size_t n) noexcept {
   calls += measuring;
@@ -21,6 +24,8 @@ void *operator new(std::size_t n) {
   throw std::bad_alloc();
 }
 void *operator new[](std::size_t n) { return ::operator new(n); }
+
+#endif
 
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -50,6 +55,9 @@ int main(int argc, char **argv) {
   cfg.dt_s = .002;
   assert(p->configure(cfg).code == Status::kInvalid);
   cfg.abi_version = 6;
+  mask = 9;
+  assert(p->configure(cfg).code == Status::kInvalid);
+  mask = kSupportedJointChannelMask;
   auto result = p->configure(cfg);
   assert(result.code == Status::kOk && result.capabilities.rt_safe);
   CycleInput in{};
@@ -67,11 +75,11 @@ int main(int argc, char **argv) {
   cmd.values = {&q,1};
   assert(p->submit(cmd,obs).reason == AdmissionReason::kInputInvalid);
   q = 5;
-  InterfaceReference refs[3]{};
+  InterfaceReference refs[5]{};
   CycleOutput out{};
   out.refs = {refs,0,2};
   assert(p->step(in,out) == StepResult::kFault && !out.refs.count);
-  out.refs.capacity = 3;
+  out.refs.capacity = 5;
   auto tick = [&] {
     assert(p->step(in,out) == StepResult::kNewReference && out.refs.count==3);
     assert(out.used_freshest_sample_id==42 && out.valid_for_ns && out.reference_sequence);
@@ -103,6 +111,22 @@ int main(int argc, char **argv) {
   send(CommandType::kResume);
   assert(!refs[2].value && refs[0].value==1);
   for (int i=0; i<5000; ++i) tick();
+  InterfaceReference gains[]={{0,4,0,12,false},{0,5,0,2,false}};
+  cmd.direct_refs={gains,2};
+  cmd.type=CommandType::kDirectReference;
+  assert(p->submit(cmd,obs).kind==AdmissionKind::kAccepted);
+  for (int i=0; i<5000; ++i) {
+    assert(p->step(in,out)==StepResult::kNewReference && out.refs.count==5);
+    assert(refs[1].channel==4 && refs[1].value==12 && refs[2].channel==5 && refs[2].value==2);
+  }
+  gains[1].value=-1;
+  assert(p->submit(cmd,obs).reason==AdmissionReason::kInputInvalid);
+  cmd.type=CommandType::kBodyTwist;
+  for (double x : {-1.,42.}) {
+    cmd.twist[5]=x;
+    assert(p->submit(cmd,obs).kind==AdmissionKind::kAccepted);
+    assert(p->step(in,out)==StepResult::kFault);
+  }
   fields[0].value=NAN;
   tick();
   assert(out.state==AlgorithmState::kHolding && refs[0].value==1);
@@ -110,7 +134,9 @@ int main(int argc, char **argv) {
   tick();
   assert(out.state==AlgorithmState::kHolding && refs[0].value==1);
   measuring = false;
+#ifndef __SANITIZE_THREAD__
   std::printf("heap_calls=%u\n", calls);
+#endif
   assert(!calls && p->deactivate({}).threads_stopped);
   d->destroy(p);
   dlclose(lib);
