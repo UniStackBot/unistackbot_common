@@ -31,7 +31,7 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(test_contract test/test_contract.cpp)
   target_link_libraries(test_contract PRIVATE ${PROJECT_NAME})
-  add_test(NAME contract_abi_v5 COMMAND test_contract)
+  add_test(NAME contract_abi_v6 COMMAND test_contract)
 endif()
 
 if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

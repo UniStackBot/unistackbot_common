@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
   assert(list);
   std::size_t count{};
   auto d = list(&count);
-  assert(count == 1 && d->abi_version == 5 && !std::strcmp(d->name,"base_probe"));
+  assert(count == 1 && d->abi_version == 6 && !std::strcmp(d->name,"base_probe"));
   auto p = d->create();
   ResourceName names[] = {"arm"};
   std::uint8_t mask = 7;
@@ -40,6 +40,7 @@ int main(int argc, char **argv) {
     std::strcpy(rows[i].resource, i==3 ? "imu" : "arm");
     rows[i].kind = static_cast<FieldKind>(i);
     fields[i] = {i+1., true, true, 99, 42};
+    fields[i].receive_stamp = {99, ClockDomain::kSimulation, true};
   }
   std::strcpy(rows[3].interface_name,"yaw");
   AlgorithmConfig cfg{};
@@ -48,12 +49,13 @@ int main(int argc, char **argv) {
   cfg.observation_bindings = {rows,4};
   cfg.dt_s = .002;
   assert(p->configure(cfg).code == Status::kInvalid);
-  cfg.abi_version = 5;
+  cfg.abi_version = 6;
   auto result = p->configure(cfg);
   assert(result.code == Status::kOk && result.capabilities.rt_safe);
   CycleInput in{};
   in.actual_dt_s = cfg.dt_s;
   auto &obs = in.observation;
+  obs.clock_domain = ClockDomain::kSimulation;
   obs.fields = {fields,4};
   assert(!p->activate(obs).module_initialized);
   obs.anchor_valid = true;

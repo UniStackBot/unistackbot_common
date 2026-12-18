@@ -1,13 +1,35 @@
 #ifndef UNISTACKBOT_ALGORITHM__CONTROL__CONTRACT_VERSION_HPP_
 #define UNISTACKBOT_ALGORITHM__CONTROL__CONTRACT_VERSION_HPP_
-// ABI v5. Rebuild all binary adapters whenever the contract layout changes.
+// ABI v6. Rebuild all binary adapters whenever the contract layout changes.
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace unistackbot_algorithm
 {
 
-inline constexpr std::uint32_t kAlgorithmAbiVersion = 5;
+inline constexpr std::uint32_t kAlgorithmAbiVersion = 6;
+
+enum class ClockDomain : std::uint8_t
+{ kMonotonic = 0, kSimulation = 1, kDevice = 2, kRealtime = 3 };
+
+struct Timestamp
+{
+	std::uint64_t ns{0};
+	ClockDomain domain{ClockDomain::kMonotonic};
+	bool valid{false};
+};
+static_assert(std::is_standard_layout_v<Timestamp> && std::is_trivially_copyable_v<Timestamp>);
+
+[[nodiscard]] inline bool tryDiffNs(const Timestamp & newer, const Timestamp & older,
+	std::uint64_t & out_ns) noexcept
+{
+	if (!newer.valid || !older.valid || newer.domain != older.domain || newer.ns < older.ns)
+		return false;
+	out_ns = newer.ns - older.ns;
+	return true;
+}
+
 inline constexpr std::uint8_t kChannelMaskPosition = 1u << 0;
 inline constexpr std::uint8_t kChannelMaskVelocity = 1u << 1;
 inline constexpr std::uint8_t kChannelMaskEffort = 1u << 2;

@@ -122,7 +122,7 @@ int main()
 		bool finite = true;
 		for (int i = 0; i < 200; ++i)
 		{
-			otg.update(tgt, out);
+			(void)otg.update(tgt, out);
 			for (double v : out) {if (!std::isfinite(v)) {finite = false;}}
 		}
 		check(finite, "S3 大数边界: 输出恒有限");
@@ -173,7 +173,7 @@ int main()
 		{
 			std::array<double, 7> tgt{};
 			for (std::size_t k = 0; k < 7; ++k) {tgt[k] = u(rng);}
-			otg.update(tgt, out);
+			(void)otg.update(tgt, out);
 			for (double v : out) {if (!std::isfinite(v)) {finite = false;}}
 		}
 		check(finite, "S5 每拍重定向: 输出恒有限");

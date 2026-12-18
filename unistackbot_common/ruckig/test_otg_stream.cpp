@@ -100,7 +100,7 @@ int main()
 		std::array<double, N> tgt{};
 		tgt[0] = std::nan("");
 		std::array<double, N> out{};
-		for (int i = 0; i < 3; ++i) {otg.update(tgt, out);}
+		for (int i = 0; i < 3; ++i) {(void)otg.update(tgt, out);}
 		// 自愈后正常目标可恢复
 		for (std::size_t i = 0; i < N; ++i) {tgt[i] = 0.2;}
 		bool ok = true;
@@ -135,7 +135,7 @@ int main()
 		tgt[0] = 0.5;
 		std::array<double, N> out{};
 		const uint64_t u0 = otg.updateCount();
-		for (int i = 0; i < 10; ++i) {otg.update(tgt, out);}
+		for (int i = 0; i < 10; ++i) {(void)otg.update(tgt, out);}
 		check(otg.updateCount() == u0 + 10, "T10 update 计数");
 		check(otg.errorCount() == 0, "T10 零错误");
 	}

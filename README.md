@@ -4,13 +4,13 @@
 
 `unistackbot_common::ruckig` 仅为按需可选的轨迹整形库。`UnifiedController` 和 `AlgorithmRuntime` 均不要求经过 Ruckig。
 
-**UniStackBot 生态的零 ROS 基础底座仓库**：提供硬实时 C++17 通用基础组件与跨仓库冻结的 **ABI v5 控制算法契约（`ControlAlgorithm`）**。
+**UniStackBot 生态的零 ROS 基础底座仓库**：提供硬实时 C++17 通用基础组件与跨仓库冻结的 **ABI v6 控制算法契约（`ControlAlgorithm`）**。
 
 本仓库 **100% 零 ROS 依赖**，支持在任意 Linux C++17 环境（桌面开发机、ARM64 工控板、纯离线仿真或独立嵌入式控制程序）下通过纯 CMake 独立编译安装，也可直接放入 ROS 2 `colcon` 工作区被所有上层仓库统一消费。
 
 ```mermaid
 flowchart LR
-  COMMON["unistackbot_common<br/>(零ROS基础组件 + ABI v5契约)"]
+  COMMON["unistackbot_common<br/>(零ROS基础组件 + ABI v6契约)"]
   IF["unistackbot_interfaces<br/>(ROS 2 msg/srv)"]
   HW["unistackbot_hardware<br/>(零ROS总线/协议/状态机)"]
   CORE["UniStackBot<br/>(UnifiedController / Runtime / Sim / Bringup)"]
@@ -29,7 +29,7 @@ flowchart LR
 | 目录 / 包名 | 构建类型 | 定位 | 导出 CMake Target |
 |---|---|---|---|
 | [unistackbot_common/](unistackbot_common/README.md) | 纯 CMake (`cmake`) | 硬实时跨线程无锁交换原语、1 kHz MCAP 飞行黑匣子、无锁日志、Linux 实时调优、数值滤波与 Ruckig 在线轨迹生成 | `unistackbot_common::unistackbot_common` |
-| `unistackbot_contract/` | 纯 CMake (`cmake`) | 形态无关、控制流派无关的 **ABI v5 控制算法接口契约**与零分配 POD 视图类型 | `unistackbot_contract::unistackbot_contract`（兼容导出 `unistackbot_algorithm::contract`） |
+| `unistackbot_contract/` | 纯 CMake (`cmake`) | 形态无关、控制流派无关的 **ABI v6 控制算法接口契约**与零分配 POD 视图类型 | `unistackbot_contract::unistackbot_contract`（兼容导出 `unistackbot_algorithm::contract`） |
 
 ---
 
@@ -54,7 +54,7 @@ flowchart LR
 
 ---
 
-## 二、`unistackbot_contract`（ABI v5 算法契约）一览
+## 二、`unistackbot_contract`（ABI v6 算法契约）一览
 
 独立算法团队（手臂、底盘、末端/灵巧手、人形 WBC / RL）只需依赖本包即可编写可动态挂载到 `UnifiedController` 的 C++ 控制算法插件：
 
@@ -85,7 +85,7 @@ target_link_libraries(my_algorithm PUBLIC
 
 ## 进程内控制算法
 
-[AlgorithmBase](unistackbot_contract/include/unistackbot_contract/algorithm_base.hpp) 实现 ABI v5 生命周期，配置时绑定观测并分配缓冲。以下位置跟随器只演示 mock 接入，不包含产品限位。
+[AlgorithmBase](unistackbot_contract/include/unistackbot_contract/algorithm_base.hpp) 实现 ABI v6 生命周期，配置时绑定观测并分配缓冲。以下位置跟随器只演示 mock 接入，不包含产品限位。
 
 ```cpp
 #include <unistackbot_contract/algorithm_base.hpp>
@@ -130,7 +130,7 @@ for pkg in unistackbot_common unistackbot_contract; do
   env -i PATH=/usr/bin:/bin HOME="$HOME" cmake --install "$out/$pkg"
 done
 
-# 运行 ABI v5 契约静态断言单测
+# 运行 ABI v6 契约静态断言单测
 ctest --test-dir "$out/unistackbot_contract" --output-on-failure
 
 # 运行全部实时基础组件单测（注：sp_latest 含多段 1 kHz 长测，耗时约 2~3 分钟）
@@ -171,7 +171,7 @@ unistackbot_common/
 │   ├── rt_filter/                # 轻量实时滤波
 │   ├── stale_watch/              # 单调时钟失鲜看门狗
 │   └── ruckig/                   # 在线轨迹生成
-└── unistackbot_contract/         # 零 ROS ABI v5 控制算法契约包
+└── unistackbot_contract/         # 零 ROS ABI v6 控制算法契约包
     ├── CMakeLists.txt
     ├── package.xml
     ├── include/
@@ -184,7 +184,7 @@ unistackbot_common/
 
 | 仓库 | 定位 |
 |---|---|
-| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common)（本仓） | 零 ROS 实时基础组件与 ABI v5 控制算法契约 |
+| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common)（本仓） | 零 ROS 实时基础组件与 ABI v6 控制算法契约 |
 | [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息与服务定义 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware) | 零 ROS 硬件总线、电机协议与安全状态机 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 开源多形态机器人 URDF / MuJoCo 模型资产 |

@@ -60,7 +60,10 @@ struct ObservationField
 	bool         supported;     // d0_r2 勘误: 硬件能力位——optional 不支持 ≠ 暂时失效
 	std::uint64_t stamp_ns;
 	std::uint64_t sample_id;    // 来源侧全宽计数 (不回绕)
+	Timestamp receive_stamp{};
+	Timestamp sample_stamp{0, ClockDomain::kDevice, false};
 };
+static_assert(std::is_standard_layout_v<ObservationField> && std::is_trivially_copyable_v<ObservationField>);
 
 struct ObservationView
 {
@@ -70,7 +73,7 @@ struct ObservationView
 	std::uint16_t freshest_source_id;
 	std::uint64_t freshest_sample_id;
 	std::int64_t  max_source_skew_ns;
-	std::uint8_t  clock_domain_id;
+	ClockDomain clock_domain{ClockDomain::kMonotonic};
 	Digest       config_digest;
 	bool         anchor_valid;
 };

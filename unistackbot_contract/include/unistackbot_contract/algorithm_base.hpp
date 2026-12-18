@@ -62,6 +62,14 @@ public:
         : base(b), obs(o), dt(period) {}
     std::size_t size() const { return base.axes_.size(); }
     double dtS() const { return dt; }
+    ClockDomain clockDomain() const noexcept { return obs.clock_domain; }
+    Timestamp receiveTimestamp(std::size_t i) const noexcept {
+      return obs.fields.data && i < obs.fields.count ? obs.fields[i].receive_stamp : Timestamp{};
+    }
+    Timestamp sampleTimestamp(std::size_t i) const noexcept {
+      return obs.fields.data && i < obs.fields.count ? obs.fields[i].sample_stamp
+                                                    : Timestamp{0, ClockDomain::kDevice, false};
+    }
     std::uint64_t timestampNs() const {
       std::uint64_t t = 0;
       if (obs.fields.data && obs.fields.count == base.field_count_)

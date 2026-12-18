@@ -138,8 +138,8 @@ int main()
 			std::vector<double> tgt(7, 0.5);
 			std::array<double, 7> ftgt{};
 			ftgt.fill(0.5);
-			dyn.update(tgt, dout);
-			fix.update(ftgt, fpos);
+			(void)dyn.update(tgt, dout);
+			(void)fix.update(ftgt, fpos);
 			for (int d = 0; d < 7; ++d)
 			{
 				max_diff = std::max(max_diff, std::fabs(dout[d] - fpos[d]));

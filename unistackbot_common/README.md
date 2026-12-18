@@ -20,7 +20,7 @@ target_link_libraries(my_motion_plugin PRIVATE unistackbot_common::ruckig)
 
 | 组件 | 一句话 | 语义 | 状态 |
 |---|---|---|---|
-| [`sp_latest/`](sp_latest/README.md) | 双缓冲覆盖写 / 取最新 | 最新 **1** 个（值通道） | 已交付（外部评审 7 轮） |
+| [`sp_latest/`](sp_latest/README.md) | 三槽独占交换 / 取最新 | 最新 **1** 个（值通道） | 已交付（外部评审 7 轮） |
 | [`sp_ring/`](sp_ring/README.md) | SPSC 无锁环形队列 | 逐条必达（事件通道），满拒新 | 已交付 |
 | [`mpsc_ring/`](mpsc_ring/README.md) | 多写单读覆盖式无锁环 | 丢旧保新（日志 / 滑动窗口） | 已交付（外部评审 6 轮，TSAN 零竞争） |
 | [`ulog/`](ulog/README.md) | 高性能异步日志（本仓统一日志组件，替代临时引入的 `mos_log`） | 前端无锁入队，后端单线程双 sink（console + file） | 已交付（29 项断言 + 三 sanitizer） |

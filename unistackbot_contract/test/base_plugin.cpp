@@ -11,6 +11,9 @@ class Probe final : public AlgorithmBase {
   void onStep(const StateView &s, const TargetView &t, CommandWriter &out) override {
     assert(s.healthy() && s.hasPos(0) && s.vel(0) == 2 && s.eff(0) == 3);
     assert(s.sensorValid(sensor) && s.sensorValue(sensor) == 4 && s.timestampNs() == 99);
+    assert(s.clockDomain() == ClockDomain::kSimulation && s.receiveTimestamp(3).domain == s.clockDomain());
+    assert(s.receiveTimestamp(3).valid && s.receiveTimestamp(3).ns == 99 && !s.receiveTimestamp(4).valid);
+    assert(!s.sampleTimestamp(3).valid && !s.sampleTimestamp(3).ns && !s.sampleTimestamp(4).valid);
     assert(!out.setVelocity(1, 8));
     out.setPosition(0, t.hasJointTarget() ? t.jointTarget(0) : s.pos(0));
     if (t.hasDirectRef(0, 1)) out.setVelocity(0, t.directRef(0, 1), true);
